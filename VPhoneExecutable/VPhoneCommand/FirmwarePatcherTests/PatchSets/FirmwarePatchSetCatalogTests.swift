@@ -259,6 +259,12 @@ struct FirmwarePatchSetCatalogTests {
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewDisplayLookups
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewSetupBypass
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewEnvironmentService
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewDeveloperServices
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewCryptexStaging
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewCryptexClass
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewInstallLookups
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewAdHocInstall
+                    && $0.identifier != FirmwareKernelCustomFirmwarePatchSet.homeViewInstallSemaphores
                     && $0.identifier != FirmwareGuestSystemPatchSet.homePodTopCap
                     && $0.identifier != FirmwareGuestSystemPatchSet.homePodSetupBypass
                     && $0.identifier != FirmwareGuestSystemPatchSet.homePodWelcome

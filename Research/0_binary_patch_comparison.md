@@ -5617,3 +5617,161 @@ verified0→2→0 in the temporary observer; the Far reduction flushes when the 
 backgrounds, matching Charcuterie's explicit latching policy. No ActivityKit
 permission expansion is part of this patch or the installed bundle. All guest
 test timers, activities, apps, helpers and overrides were cleaned up.
+
+## HomeView Xcode developer-service metadata (2026-10-31)
+
+`system-lockdownd-exp-homeview_developer_services` is a HomeView27.2-only,
+reversible lockdownd adapter selected by the HomeView preset. It parses the
+native embedded service catalogue normally and adapts only the exact assertion
+and installation service records to allow use while unactivated. Input must
+match lockdownd's own `__TEXT,__services` bytes; unrelated property lists and
+all other metadata remain native. The adapter preserves pairing, trust/session
+and Developer Mode checks; it does not change ActivationState or BrickState.
+The installer retains the executable's original entitlements and backup, and
+deselection restores it before removing the owned /hv alias and library.
+
+Baseline HomeView is paired with Developer Mode enabled but BrickState=true.
+CoreDevice DDI preparation fails with ServiceProhibited while obtaining its
+power assertion. Native RSD shims reach the same service-start path as the
+legacy catalogue; native spawn_service_agent rejects the two records because
+they lack AllowUnactivatedService. Image mounter already allows unactivated
+use. Exact native code, hashes and inference limits are recorded in
+`Research/Guest/homeview_xcode.md`. Runtime A/B verification is pending this
+entry; no global activation or Apple-service provisioning is justified.
+
+Candidate `2.15.0-local.1cd00b5b` cleared the native assertion/installation
+service gate. Pairing completed, trusted RSD and power assertions succeeded,
+and Xcode personalized the public tvOS customer DDI while
+`hasInternalOSBuild=false`. The native manifest and payload reached cryptexd,
+but its stage contains only im4m. HomeView cryptexd's decoded staging path
+matches the prior HomePod class-D protection fallback exactly.
+`system-cryptexd-exp-homeview_staging` declares the reviewed shared adapter
+separately for HomeView27.2 over cloudOS26.4, with its own selection and
+reversible cryptexd backup. It keeps the native signature and mount checks;
+the conditional SEP exception applies only to the verified until-reboot DDI.
+This port is a runtime candidate pending concrete errno/mount verification,
+not evidence that the later SEP stage has already failed.
+
+The staging candidate **2.15.0-local.81a6086a** confirmed the exact native
+class-D `EPERM` and advanced to APFS authentication. The serial log now reports
+`clas: enforcing[manifest == chip]: 0xf4 == 0xf2`, followed by root-hash error13;
+cryptexd reports the corresponding mount failure. `preboot-homeview-exp-cryptex_class`
+ports the existing four-byte `/product/cryptex1-product-class` repair, guarded
+to HomeAccessory17 boards, HomeView27.2 and cloudOS26.4. It uses the same
+clean-backup Preboot composition and preserves the rest of the personalized
+IMG4. Image4 equality is retained, as are the product token and kernel bytes.
+The source reference is XNU `EXTERNAL_HEADERS/img4/runtime.h`'s
+`IMG4_IDENTIFIER_CLAS` definition (tvOS/HomePod0xf4, iOS0xf2); the property read
+is the existing documented `kernelcache.research.vphone600` reveal in
+`Research/Guest/developer_disk_images.md`. The local symbol index still points
+to unavailable JSON dumps, so this port reuses that reveal and current serial
+evidence rather than claiming a new symbolication pass. Runtime class/mount
+and opt-out verification follow deployment.
+
+Class candidate **2.15.0-local.255fe839** passes the native manifest/payload
+and APFS root-hash authentication and mounts `Xcode_tvOS_Cryptex_DDI`.
+Its native SEP operation then returns the exact unavailable-storage error104;
+the verified-DDI fallback preserves the until-reboot mount. Device Hub now
+reports DDI Enabled, Developer Mode Enabled and Paired/Wired/Connected with a
+live1088×1088 display. This verifies all three scoped DDI compatibility paths
+without changing AppleInternal identity or disabling Image4 equality. The
+remaining validation is app deployment/debugger operation and live opt-out.
+
+Actual Xcode Run on255fe839 fails before signing validation: both native
+installation proxies crash in TVSCacheDelete's timed semaphore wait with
+KERN_DENIED53. The cloudOS26.4 kernel's path-selected Protobox profiles permit
+semaphore signal33 and wait36, but omit timed wait38. An isolated mobile
+process with the proxy's exact entitlements/signing identifier successfully
+performs the real quota query (allowed state1), corroborating this path policy.
+`kernel-exp-homeview_install_semaphores` retargets only the two syscall-mach
+operation roots to an already present numeric-set predicate whose bitset adds
+exactly trap38; complete allow/deny terminal data must match. It does not edit
+the shared original bitmap (also used by timed), allocate nodes, or alter any
+other profile operation. Declaration gates: HomeView preset, userland27.2,
+cloudOS26.4. The data-only reveal/validation procedure is recorded in
+`Research/KernelCustomFirmwarePatches/homeview_install_semaphores.md` before
+runtime testing. App deployment remains pending this repair.
+
+Candidate **2.15.0-local.3c945449** applied the two operation-root edits through
+`cfw update-kernel` and booted successfully, preserving data. Actual Xcode Run
+now clears the semaphore crash and returns native IXRemoteErrorDomain8:
+TVSCacheDelete's quota state is unknown. Its captured connection to
+`com.apple.atvcached` fails bootstrap lookup159, then times out after ten
+seconds; installd has not yet received the app. The next separately selectable
+repair, `system-launchd-exp-homeview_install_lookups`, admits exactly that
+lookup for the two audited native installation proxy path/signing-ID pairs.
+The tvOS adapter is loaded only by launchd, requires its root-owned regular
+marker, validates PID reuse through csops_audittoken and forwards unrelated
+operations/variadic arguments unchanged. It composes with other selected
+launchd edits from the same pristine backup and removes the library only after
+restoring/recomposing the executable. It retains the real native quota query;
+no allowed state is fabricated and no signing check has been bypassed here.
+
+Candidate **2.15.0-local.293abd2c** logs the audited atvcached allowance and
+clears the native quota query. Xcode then fails persona discovery with
+MIInstallerErrorDomain4. Captured native events identify the same CoreDevice
+proxy PID333 failing bootstrap lookup159 for
+`com.apple.mobile.usermanagerd.xpc`; installd still receives no request. The
+same scoped lookup patch now additionally admits that service for the exact
+CoreDevice proxy only, matching the prior HomePod repair. The legacy proxy's
+UserManager lookup remains native; no persona is synthesized or cached by the
+adapter. The service-specific positive/negative matrix is covered by native
+ABI and policy tests.
+
+Candidate **2.15.0-local.306e01ca** clears persona discovery: both the native
+CoreDevice proxy and installd fetch five personas. Actual Xcode Run reaches
+MIS and returns MIInstallerErrorDomain13, ApplicationVerificationFailed,
+LibMISErrorNumber0xe8008014 at MICodeSigningVerifier's native validation call.
+`system-installd-exp-homeview_adhoc` ports the already shipped tvOS
+signature-only payload under a separate HomeView27.2/cloudOS26.4 selection.
+It is loaded only into installd through the owned /hm alias, preserves the
+native identifier/entitlements and `.bak`, and excludes profile-install bypass,
+device-identity and spawn adapters. The generic iPhone migration now preserves
+HomeView's installd backup so explicit opt-out can restore it before removing
+the dependency. Quota and persona answers remain native.
+
+Candidate **2.15.0-local.38ede0c6** clears the observed MIS rejection. Actual
+GUI Xcode Run installs through native installd, launches the family-8 smoke
+app, attaches LLDB, hits a source breakpoint and steps over source code. The
+complete VPhone build and all110 focused selection, catalogue, guest, device-tree
+and kernel-profile tests pass, including the native kernel corpus. AppleInternal
+identity remains false. A clean family-8 Xcode Run with LSRequiresIPhoneOS=true
+shows the app directly. Late scene observations were misleading: native logs
+show dtappserviced's foreground request followed15seconds later by HomeView's
+SessionExpiration timeout and navigation home. UIKit idleTimerDisabled does not
+override that separate native session policy. No application-side activation
+workaround or family3 requirement follows from it.
+
+Final candidate **2.15.0-local.cd798ee7** passed the live guest opt-out cycle.
+With the five new guest/Preboot patches blocked, all four binaries match their
+supplied native SHA-256 hashes, all three aliases/four libraries/the lookup
+marker are absent, and IORegistry reports the Cryptex class property absent.
+Re-enabling restores classf4 and the guest repairs; the original selection with
+two allowed overrides and no blocks is byte-identical. The kernel repair
+remained installed during this guest-only cycle; its reversal is checked by
+the native binary corpus tests. Both boots answered vphoned after6seconds.
+The temporary read-only property probe was removed. Host and guest environment
+bindings name cd798ee7; the default bundle and other VMs were not changed.
+
+Direct GUI Xcode Run on cd798ee7 now verifies the complete family-8 path:
+seven genuine touches update the visible counter1→7 over more than30seconds,
+renewing HomeView's native session. A separate Xcode Run hits the button-action
+source breakpoint through real touch, reads its action/counter, steps and
+resumes to counter1. Generated UIDeviceFamily is exactly[8], and strict code
+signature verification passes. No secondary launch/installation RPC is used
+for this final proof, and no scene-activation or proximity workaround is needed.
+
+The final installed rollout is **2.15.0-local.8e9cb3ae**, with host and guest
+environment bindings updated and a healthy6-second boot. The complete VPhone
+scheme passed bundle admission again (64.282seconds), and the final5-test kernel
+profile recheck passed, including the native corpus. The final source uses the
+repository's VPhone prefix for the internal policy parser; its policy behavior
+is unchanged. The native session limit and interaction renewal are documented
+in `Documents/Guides/homeview-xcode.md`.
+
+Final GUI Xcode Clean/Run on8e9cb3ae passes as well (build2.15seconds, PID351):
+native installation/foreground launch and real touch produce visible counter1,
+with generated family[8] and a valid strict signature. Run was stopped after
+verification, with no breakpoints or capture sessions left; HomeView remains
+running. The full interaction and source-debugging proof on cd798ee7 remains
+recorded in `Research/Guest/homeview_xcode.md` alongside the final-rollout proof.

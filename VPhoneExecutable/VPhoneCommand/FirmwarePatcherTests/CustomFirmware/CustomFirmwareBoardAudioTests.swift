@@ -330,3 +330,45 @@ struct HomePodCryptexClassTests {
         }
     }
 }
+
+@Suite("HomeView Cryptex product class")
+struct HomeViewCryptexClassTests {
+    private typealias Node = FlatDeviceTreeNode
+
+    private func tree(model: String = "HomeAccessory17,1", value: Data? = Node.uint32(0xf2), flags: UInt16 = 0, duplicate: Bool = false) -> Data {
+        var properties: [(String, Data)] = [("product-id", Data(repeating: 0xA5, count: 20))]
+        if let value { properties.append(("cryptex1-product-class", value)) }
+        if duplicate { properties.append(("cryptex1-product-class", Node.uint32(0xf2))) }
+        return Node("device-tree", [("model", Data((model + "\0").utf8))], children: [
+            Node("product", properties, flags: ["cryptex1-product-class": flags], children: [
+                Node("audio", [("acoustic-id", Node.uint32(99))]),
+            ]),
+            Node("arm-io", [("virtual-hardware", Node.uint32(1))]),
+        ]).serialized
+    }
+
+    @Test(arguments: ["HomeAccessory17,1", "HomeAccessory17,2"])
+    func `changes only the Cryptex class and is idempotent`(model: String) throws {
+        let original = tree(model: model)
+        let (patched, changes, delta) = try CustomFirmwarePostRestoreDeviceTree.withHomeViewCryptexClass(original)
+        #expect(patched == tree(model: model, value: Node.uint32(0xf4)))
+        #expect(delta == 0 && patched.count == original.count)
+        #expect(changes.map(\.property) == ["product/cryptex1-product-class"])
+        let (again, noChanges, noDelta) = try CustomFirmwarePostRestoreDeviceTree.withHomeViewCryptexClass(patched)
+        #expect(again == patched && noChanges.isEmpty && noDelta == 0)
+        let missing = tree(model: model, value: nil)
+        let (added, addedChanges, addedDelta) = try CustomFirmwarePostRestoreDeviceTree.withHomeViewCryptexClass(missing)
+        #expect(added == patched && addedDelta == 40 && added.count == missing.count + 40)
+        #expect(addedChanges.first?.before == "absent")
+    }
+
+    @Test func `rejects other devices and malformed class properties`() {
+        for malformed in [tree(model: "AudioAccessory5,1"), tree(model: "iPhone17,3"),
+                          tree(model: "HomeAccessory99,1"), tree(value: Data([0xf2])),
+                          tree(value: Node.uint32(0xf3)), tree(flags: 0x8000), tree(duplicate: true)] {
+            #expect(throws: (any Error).self) {
+                try CustomFirmwarePostRestoreDeviceTree.withHomeViewCryptexClass(malformed)
+            }
+        }
+    }
+}

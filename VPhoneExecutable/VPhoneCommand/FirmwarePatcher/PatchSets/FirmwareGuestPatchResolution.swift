@@ -82,7 +82,7 @@ public enum FirmwareGuestPatchResolution {
         .subtracting([FirmwareGuestSystemPatchSet.tvTPRO, FirmwareGuestSystemPatchSet.tvLegacySetup,
                      FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus,
                      FirmwareGuestSystemPatchSet.tvLocalActivation])
-        .union([FirmwareGuestSystemPatchSet.homeViewProfileLookup, FirmwareGuestSystemPatchSet.homeViewDisplayLookups, FirmwareGuestSystemPatchSet.homeViewSetupBypass, FirmwareGuestSystemPatchSet.homeViewEnvironmentService])
+        .union([FirmwareGuestSystemPatchSet.homeViewProfileLookup, FirmwareGuestSystemPatchSet.homeViewDisplayLookups, FirmwareGuestSystemPatchSet.homeViewSetupBypass, FirmwareGuestSystemPatchSet.homeViewEnvironmentService, FirmwareGuestSystemPatchSet.homeViewDeveloperServices, FirmwareGuestSystemPatchSet.homeViewCryptexStaging, FirmwareGuestSystemPatchSet.homeViewCryptexClass, FirmwareGuestSystemPatchSet.homeViewInstallLookups, FirmwareGuestSystemPatchSet.homeViewAdHocInstall])
 
     public static func unvalidatedHomeViewGuestPatches(enabled: Set<String>) -> [String] {
         enabled.intersection(guestTargetIdentifiers).subtracting(homeViewSupportedGuestPatches).sorted()

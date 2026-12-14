@@ -23,7 +23,10 @@ public enum FirmwareGuestSystemPatchSet {
     public static let installCoordinationPersonaMarker = "/usr/lib/vphone-installcoordination-persona-lookup"
     public static let homePodInstallPersonaLibrary = "/usr/lib/libvphoneinstallpersona.dylib"
     public static let homePodAdHocInstall = "system-installd-exp-homepod_adhoc"
-    public static let homePodMISFixLibrary = "/usr/lib/libvphonehomepodmisfix.dylib"
+    // Retain the shipped payload name; both native tvOS ports use this
+    // signature-only build, without profile, identity or spawn hooks.
+    public static let tvOSMISFixLibrary = "/usr/lib/libvphonehomepodmisfix.dylib"
+    public static let homePodMISFixLibrary = tvOSMISFixLibrary
     public static let metalCacheReuse = "system-systemhook-cfw-metal_cache_reuse"
     public static let metalCacheReuseMarker = "/usr/lib/vphone-metal-cache-reuse"
     public static let gyroscope = "system-backboardd-cfw-gyroscope"
@@ -53,6 +56,14 @@ public enum FirmwareGuestSystemPatchSet {
     public static let jetsamDisableAllowed = "system-jetsamproperties-cfw-disable_allowed"
     public static let homeViewProfileLookup = "system-userprofilesd-exp-keybag_lookup"
     public static let homeViewDisplayLookups = "system-breadboard-exp-mach_lookup"
+    public static let homeViewDeveloperServices = "system-lockdownd-exp-homeview_developer_services"
+    public static let homeViewDeveloperServicesLibrary = "/usr/lib/libvphonehomeviewdeveloper.dylib"
+    public static let homeViewCryptexStaging = "system-cryptexd-exp-homeview_staging"
+    public static let homeViewCryptexClass = "preboot-homeview-exp-cryptex_class"
+    public static let homeViewInstallLookups = "system-launchd-exp-homeview_install_lookups"
+    public static let homeViewInstallLookupLibrary = "/usr/lib/libvphonehomeviewinstalllookup.dylib"
+    public static let homeViewInstallLookupMarker = "/usr/lib/vphone-homeview-install-lookups"
+    public static let homeViewAdHocInstall = "system-installd-exp-homeview_adhoc"
     public static let homeViewSetupBypass = "system-homeview-exp-setup_bypass"
     public static let homeViewEnvironmentService = "dyld-exp-homeview_environment_service"
     public static let homeViewSetupPath = "/usr/share/vphone/HomeViewSetup.plist"
@@ -123,6 +134,41 @@ public enum FirmwareGuestSystemPatchSet {
                 summary: "Adds backboard/frontboard and Metal compiler Mach service lookups to BreadBoard's temporary sandbox for the older research kernel. Preserves its existing entitlements and keeps an executable backup for deselection.",
                 target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
                 applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewDeveloperServices,
+                title: "HomeView Xcode developer services",
+                summary: "Allows the native assertion and installation services on an unactivated HomeView research guest by adapting only their embedded lockdown metadata. Retains pairing, session and Developer Mode checks; preserves activation state and all other services. Reversible from the executable backup.",
+                target: .guestExecutable(path: "/usr/libexec/lockdownd"),
+                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewCryptexStaging,
+                title: "HomeView developer image staging",
+                summary: "Ports the reviewed tvOS developer-image adapter to HomeView 27.2: accepts class-D EPERM through the native unsupported-filesystem fallback, uses until-reboot DDI lifetime and tolerates only the verified DDI's unavailable SEP digest storage. Retains personalization, signature, root-hash and trust-cache checks. Reversible from the cryptexd backup.",
+                target: .guestExecutable(path: "/usr/libexec/cryptexd"),
+                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2), cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewCryptexClass,
+                title: "HomeView Cryptex product class",
+                summary: "Sets only /product/cryptex1-product-class in the HomeView Preboot device tree to the native tvOS class, retaining Image4 manifest equality and the global product token. Reversible through the clean device-tree backup.",
+                target: .prebootDeviceTree,
+                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2), cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewInstallLookups,
+                title: "HomeView installation service lookup",
+                summary: "Lets the native installation proxies look up atvcached and the CoreDevice proxy look up UserManager through launchd, validating executable paths and audit-token signing identities. Retains native quota/persona queries and unrelated lookups. Reversible with the launchd backup and owned marker.",
+                target: .guestExecutable(path: "/sbin/launchd"),
+                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2), cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewAdHocInstall,
+                title: "HomeView local app signatures",
+                summary: "Loads the reviewed tvOS signature-only adapter into installd so locally ad-hoc-signed research apps pass native MIS validation and signer policy. Retains native signature metadata; excludes profile-install bypass, device identity and spawn hooks. Reversible from installd's backup.",
+                target: .guestExecutable(path: "/usr/libexec/installd"),
+                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2), cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewSetupBypass,

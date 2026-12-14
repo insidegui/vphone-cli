@@ -136,6 +136,58 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(!declaration.bootEssential)
     }
 
+    @Test(arguments: [FirmwareGuestSystemPatchSet.homeViewDeveloperServices, FirmwareGuestSystemPatchSet.homeViewCryptexStaging, FirmwareGuestSystemPatchSet.homeViewCryptexClass, FirmwareGuestSystemPatchSet.homeViewInstallLookups, FirmwareGuestSystemPatchSet.homeViewAdHocInstall])
+    func `HomeView developer repairs are scoped to their reviewed userland and independently selectable`(identifier: String) throws {
+        for base in ["26.6", "27.0", "27.2", "27.3", "28.0"] {
+            for preset in FirmwarePatchSetCatalog.builtInPresets {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion("26.4"),
+                )
+                #expect(plan.isEnabled(identifier) == (base == "27.2" && preset.identifier == VPhonePatchPreset.homeViewIdentifier))
+            }
+        }
+        #expect(FirmwareGuestPatchResolution.unvalidatedHomeViewGuestPatches(enabled: [identifier]).isEmpty)
+        #expect(FirmwareGuestPatchResolution.unvalidatedHomePodGuestPatches(enabled: [identifier]) == [identifier])
+        #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: [identifier], arm64eUserland: true) == [identifier])
+        let disabled = try VPhonePatchPlan.resolve(
+            preset: FirmwarePatchSetCatalog.homeViewPreset, patchSets: FirmwarePatchSetCatalog.bundled,
+            iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion("26.4"), blocked: [identifier],
+        )
+        #expect(!disabled.isEnabled(identifier))
+        #expect(FirmwareGuestPatchResolution.guestPatchesOff(selectionEnabled: disabled.enabled).contains(identifier))
+    }
+
+    @Test(arguments: [FirmwareGuestSystemPatchSet.homeViewCryptexStaging, FirmwareGuestSystemPatchSet.homeViewCryptexClass, FirmwareGuestSystemPatchSet.homeViewInstallLookups, FirmwareGuestSystemPatchSet.homeViewAdHocInstall])
+    func `HomeView DDI repairs require the reviewed cloudOS filesystem and SEP`(identifier: String) throws {
+        for cloud in ["26.0", "26.4", "26.5", "27.0"] {
+            let plan = try VPhonePatchPlan.resolve(
+                preset: FirmwarePatchSetCatalog.homeViewPreset, patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion(cloud),
+            )
+            #expect(plan.isEnabled(identifier) == (cloud == "26.4"))
+        }
+    }
+
+    @Test func `HomeView installation timed waits follow only its reviewed kernel plan`() throws {
+        let identifier = FirmwareKernelCustomFirmwarePatchSet.homeViewInstallSemaphores
+        for preset in FirmwarePatchSetCatalog.builtInPresets {
+            for (base, cloud) in [("27.2", "26.4"), ("27.0", "26.4"), ("27.2", "26.5")] {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud),
+                )
+                #expect(plan.isEnabled(identifier) == (preset.identifier == VPhonePatchPreset.homeViewIdentifier && base == "27.2" && cloud == "26.4"))
+            }
+        }
+        let off = try VPhonePatchPlan.resolve(
+            preset: FirmwarePatchSetCatalog.homeViewPreset, patchSets: FirmwarePatchSetCatalog.bundled,
+            iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion("26.4"), blocked: [identifier],
+        )
+        #expect(!off.isEnabled(identifier))
+        #expect(!FirmwareGuestPatchResolution.guestTargetIdentifiers.contains(identifier))
+    }
+
     @Test(arguments: [FirmwareGuestSystemPatchSet.homePodOTAUserland, FirmwareGuestSystemPatchSet.homePodSoundGlow])
     func `HomePod OTA and Sound Glow require 27 point 2 and stay out of other presets`(identifier: String) throws {
         for version in ["26.6", "27.0", "27.1", "27.2", "27.3"] {

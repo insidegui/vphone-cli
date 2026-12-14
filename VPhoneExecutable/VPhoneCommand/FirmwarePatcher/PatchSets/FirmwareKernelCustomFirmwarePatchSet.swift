@@ -17,6 +17,7 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
 
     public static let tvTPROPagers = "kernel-exp-tv_tpro_pagers"
     public static let cssc = "kernel-boot-cssc_emulation"
+    public static let homeViewInstallSemaphores = "kernel-exp-homeview_install_semaphores"
 
     /// Only applies to an iOS 27 userland.
     private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
@@ -223,6 +224,14 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
             ),
 
             // MARK: Syscall Surface
+
+            VPhonePatchDeclaration(
+                identifier: homeViewInstallSemaphores,
+                title: "HomeView installation timed waits",
+                summary: "Admits only Mach semaphore_timedwait in the native mobile and CoreDevice installation proxy profiles. Reuses existing Protobox predicates differing by that one trap; retains all other profile operations and global syscall filters.",
+                target: .firmware(.kernelcache),
+                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2), cloudOS: .release(major: 26, minor: 4)),
+            ),
 
             VPhonePatchDeclaration(
                 identifier: "kernel-boot-kcall10",

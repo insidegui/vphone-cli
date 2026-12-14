@@ -456,6 +456,22 @@ public enum CustomFirmwarePostRestoreDeviceTree {
                 change.before == nil ? 40 : 0)
     }
 
+    @discardableResult
+    public static func presentHomeViewCryptexClass(at url: URL, dryRun: Bool = false, verbose: Bool = true) throws -> Outcome {
+        try rewrite(at: url, dryRun: dryRun, verbose: verbose) { blob in
+            let (newBlob, changes, delta) = try withHomeViewCryptexClass(blob)
+            return (newBlob, changes, blob.count + delta)
+        }
+    }
+
+    public static func withHomeViewCryptexClass(_ blob: Data) throws -> (Data, [Change], Int) {
+        let root = try parseTree(blob, label: "HomeView DT")
+        guard let change = try DeviceTreePatcher.presentHomeViewCryptexClass(in: root) else { return (blob, [], 0) }
+        return (serializeNode(root), [Change(property: "product/cryptex1-product-class",
+                                            before: change.before?.hex ?? "absent", after: change.after.hex)],
+                change.before == nil ? 40 : 0)
+    }
+
     /// `blob` without `/product/haptics`, through
     /// `DeviceTreePatcher.removeHaptics(from:)`, which fw patch uses for every
     /// new guest. Returns the size change with the changes, as `withBoardAudio`

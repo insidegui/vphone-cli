@@ -65,6 +65,8 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         buildSymbolTable()
         findPanic()
 
+        try patchHomeViewInstallSemaphores()
+
         if applyTVTPROPagers {
             guard patchTVTPROPagers() else {
                 throw NSError(domain: "FirmwarePatcher.TVTPROPagers", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot validate sprr_tpro_pagers tunable; kernel unchanged by this operation"])

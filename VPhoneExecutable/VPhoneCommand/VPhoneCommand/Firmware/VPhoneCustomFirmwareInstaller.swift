@@ -229,6 +229,18 @@ struct VPhoneCustomFirmwareInstaller {
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewDisplayLookups), device.family != .homeView {
             throw ValidationError("BreadBoard display access is supported only for a HomeView guest.")
         }
+        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewDeveloperServices), device.family != .homeView {
+            throw ValidationError("HomeView developer services require a HomeView guest.")
+        }
+        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.homeViewCryptexStaging, FirmwareGuestSystemPatchSet.homeViewCryptexClass]), device.family != .homeView {
+            throw ValidationError("HomeView developer-image staging requires a HomeView guest.")
+        }
+        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewInstallLookups), device.family != .homeView {
+            throw ValidationError("HomeView installation service lookup requires a HomeView guest.")
+        }
+        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewAdHocInstall), device.family != .homeView {
+            throw ValidationError("HomeView local app signatures require a HomeView guest.")
+        }
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewSetupBypass), device.family != .homeView {
             throw ValidationError("The HomeView setup bypass is supported only for a HomeView guest.")
         }
@@ -1536,31 +1548,67 @@ struct VPhoneCustomFirmwareInstaller {
                 try removeTVEnvironment(system: system)
             }
         }
-        // HomePod deliberately excludes the iPhone environment. Inject only the
-        // cryptex staging compatibility, directly into its platform executable.
-        let staging = FirmwareGuestSystemPatchSet.homePodCryptexStaging
-        isolate([staging]) {
-            let library = FirmwareGuestSystemPatchSet.homePodCryptexStagingLibrary
+        let homeViewDeveloper = FirmwareGuestSystemPatchSet.homeViewDeveloperServices
+        isolate([homeViewDeveloper]) {
+            let library = FirmwareGuestSystemPatchSet.homeViewDeveloperServicesLibrary
             let libraryPath = String(library.dropFirst())
-            let executable = "usr/libexec/cryptexd"
-            if plan?.isEnabled(staging) == true {
-                guard guestDevice.family == .homePod else {
-                    throw ValidationError("HomePod cryptex staging requires a HomePod guest.")
+            let executable = "usr/libexec/lockdownd"
+            if on(homeViewDeveloper) {
+                guard guestDevice.family == .homeView else {
+                    throw ValidationError("HomeView developer services require a HomeView guest.")
                 }
                 let payload = try VPhoneGuestBinaries.resolve((library as NSString).lastPathComponent)
                 try system.replaceFile(libraryPath, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
+                try installLibraryAlias(system: system, alias: "hv", target: library)
                 try patchMachO(system: system, work: work, path: executable,
-                               preserveEntitlements: true, injectedDylibPath: library)
-                live.insert(staging)
-            } else if guestDevice.family == .homePod || priorGuest.contains(staging) {
+                               preserveEntitlements: true, injectedDylibPath: "/hv")
+                live.insert(homeViewDeveloper)
+            } else if guestDevice.family == .homeView || priorGuest.contains(homeViewDeveloper) {
                 if try revertMachO(system: system, work: work, path: executable) {
-                    print("  [+] \(staging): restored cryptexd from backup")
-                } else if priorGuest.contains(staging) {
-                    // Keep the dependency while a patched daemon still needs it.
-                    live.insert(staging)
-                    throw ValidationError("HomePod cryptex staging has no cryptexd backup; cannot safely remove its library.")
+                    print("  [+] \(homeViewDeveloper): restored lockdownd from backup")
+                } else if priorGuest.contains(homeViewDeveloper) {
+                    live.insert(homeViewDeveloper)
+                    throw ValidationError("HomeView developer services have no lockdownd backup; cannot safely remove the library.")
+                }
+                if try system.exists("hv") {
+                    guard try system.readLink("hv") == library else {
+                        throw ValidationError("Another file uses /hv; leaving it intact.")
+                    }
+                    try system.removeItem("hv")
                 }
                 try system.removeItem(libraryPath)
+            }
+        }
+        // These native tvOS guests exclude the iPhone environment. Their
+        // independently selectable repairs share the reviewed cryptexd ABI.
+        let cryptexRepairs: [(String, VPhoneGuestDevice.Family)] = [
+            (FirmwareGuestSystemPatchSet.homePodCryptexStaging, .homePod),
+            (FirmwareGuestSystemPatchSet.homeViewCryptexStaging, .homeView),
+        ]
+        for (staging, family) in cryptexRepairs {
+            isolate([staging]) {
+                let library = FirmwareGuestSystemPatchSet.homePodCryptexStagingLibrary
+                let libraryPath = String(library.dropFirst())
+                let executable = "usr/libexec/cryptexd"
+                if on(staging) {
+                    guard guestDevice.family == family else {
+                        throw ValidationError("\(staging) is not supported for this guest family.")
+                    }
+                    let payload = try VPhoneGuestBinaries.resolve((library as NSString).lastPathComponent)
+                    try system.replaceFile(libraryPath, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
+                    try patchMachO(system: system, work: work, path: executable,
+                                   preserveEntitlements: true, injectedDylibPath: library)
+                    live.insert(staging)
+                } else if guestDevice.family == family || priorGuest.contains(staging) {
+                    if try revertMachO(system: system, work: work, path: executable) {
+                        print("  [+] \(staging): restored cryptexd from backup")
+                    } else if priorGuest.contains(staging) {
+                        // Keep the dependency while a patched daemon still needs it.
+                        live.insert(staging)
+                        throw ValidationError("\(staging) has no cryptexd backup; cannot safely remove its library.")
+                    }
+                    try system.removeItem(libraryPath)
+                }
             }
         }
         // Geometry and its SoundBoard-only identity shim belong to one patch:
@@ -2007,7 +2055,9 @@ struct VPhoneCustomFirmwareInstaller {
         let personaPatch = FirmwareGuestSystemPatchSet.installCoordinationPersona
         let personaMarker = String(FirmwareGuestSystemPatchSet.installCoordinationPersonaMarker.dropFirst())
         let isHomePod = guestDevice.family == .homePod
-        isolate([launchdJetsam, launchdX1] + (isHomePod ? [personaPatch] : [])) {
+        let homeViewLookup = FirmwareGuestSystemPatchSet.homeViewInstallLookups
+        let homeViewLookupManaged = guestDevice.family == .homeView || priorGuest.contains(homeViewLookup)
+        isolate([launchdJetsam, launchdX1] + (isHomePod ? [personaPatch] : []) + (homeViewLookupManaged ? [homeViewLookup] : [])) {
             if isHomePod {
                 let library = FirmwareGuestSystemPatchSet.homePodInstallPersonaLibrary
                 let path = String(library.dropFirst())
@@ -2041,7 +2091,16 @@ struct VPhoneCustomFirmwareInstaller {
                 return
             }
             let enabled = [launchdJetsam, launchdX1].filter(on)
-            if !enabled.isEmpty {
+            let lookupOn = homeViewLookupManaged && on(homeViewLookup)
+            let lookupLibrary = FirmwareGuestSystemPatchSet.homeViewInstallLookupLibrary
+            let lookupPath = String(lookupLibrary.dropFirst())
+            let lookupMarker = String(FirmwareGuestSystemPatchSet.homeViewInstallLookupMarker.dropFirst())
+            if lookupOn {
+                let payload = try VPhoneGuestBinaries.resolve((lookupLibrary as NSString).lastPathComponent)
+                try system.replaceFile(lookupPath, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
+                try installLibraryAlias(system: system, alias: "vi", target: lookupLibrary)
+            }
+            if !enabled.isEmpty || lookupOn {
                 var verbs: [String] = []
                 if enabled.contains(launchdJetsam) { verbs.append("patch-launchd-jetsam") }
                 if enabled.contains(launchdX1) { verbs.append("patch-arm64e-x1") }
@@ -2051,9 +2110,14 @@ struct VPhoneCustomFirmwareInstaller {
                     path: "sbin/launchd",
                     verbs: verbs,
                     preserveEntitlements: true,
-                    injectedDylibPath: "/vh",
+                    injectedDylibPath: enabled.isEmpty ? nil : "/vh",
+                    additionalDylibPaths: lookupOn ? ["/vi"] : [],
                 )
                 live.formUnion(enabled)
+                if lookupOn {
+                    try system.writeFile(lookupMarker, contents: Data("1\n".utf8), mode: 0o644, owner: Self.guestOwner)
+                    live.insert(homeViewLookup)
+                }
             } else if try revertMachO(system: system, work: work, path: "sbin/launchd") {
                 print("  [+] launchd patches: restored sbin/launchd from backup")
             } else {
@@ -2061,46 +2125,66 @@ struct VPhoneCustomFirmwareInstaller {
                     print("  [!] \(identifier): off now but no backup to revert; leaving launchd patched (not revertible)")
                     live.insert(identifier)
                 }
+                if priorGuest.contains(homeViewLookup) {
+                    live.insert(homeViewLookup)
+                    throw ValidationError("HomeView installation lookup has no launchd backup; cannot safely remove its library.")
+                }
+            }
+            if homeViewLookupManaged && !lookupOn {
+                try system.removeItem(lookupMarker)
+                if try system.exists("vi") {
+                    guard try system.readLink("vi") == lookupLibrary else {
+                        throw ValidationError("Another file uses /vi; leaving it intact.")
+                    }
+                    try system.removeItem("vi")
+                }
+                try system.removeItem(lookupPath)
             }
         }
 
         try requireX1Bootstrap()
         if !isHomePod {
-            isolate([]) { try restoreMISFixTargets(system: system) }
+            // The native HomeView signature adapter owns this backup, on and
+            // off. Do not consume it in the generic iPhone-hook migration.
+            isolate([]) { try restoreMISFixTargets(system: system, preservingInstalldBackup: guestDevice.family == .homeView) }
         }
 
-        // HomePod has no misagent/provisioning service. Its research SDK signs
-        // apps ad hoc; load only the existing MIS signature-option adapter in
-        // installd, without iPhone identity, profile or spawn hooks.
-        let adHocInstall = FirmwareGuestSystemPatchSet.homePodAdHocInstall
-        isolate([adHocInstall]) {
-            let library = FirmwareGuestSystemPatchSet.homePodMISFixLibrary
-            let path = String(library.dropFirst())
-            let executable = "usr/libexec/installd"
-            if on(adHocInstall) {
-                guard isHomePod else {
-                    throw ValidationError("HomePod ad-hoc installation requires a HomePod guest.")
-                }
-                let payload = try VPhoneGuestBinaries.resolve((library as NSString).lastPathComponent)
-                try system.replaceFile(path, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
-                try installLibraryAlias(system: system, alias: "hm", target: library)
-                try patchMachO(system: system, work: work, path: executable,
-                               preserveEntitlements: true, injectedDylibPath: "/hm")
-                live.insert(adHocInstall)
-            } else if isHomePod || priorGuest.contains(adHocInstall) {
-                if try revertMachO(system: system, work: work, path: executable) {
-                    print("  [+] \(adHocInstall): restored installd from backup")
-                } else if priorGuest.contains(adHocInstall) {
-                    live.insert(adHocInstall)
-                    throw ValidationError("HomePod ad-hoc installation has no installd backup; cannot safely remove its library.")
-                }
-                if try system.exists("hm") {
-                    guard try system.readLink("hm") == library else {
-                        throw ValidationError("Another file uses /hm; leaving it intact.")
+        // Native tvOS research apps use local signatures. Share the existing
+        // signature-only payload, with an independently selected device repair.
+        let signatureRepairs: [(String, VPhoneGuestDevice.Family)] = [
+            (FirmwareGuestSystemPatchSet.homePodAdHocInstall, .homePod),
+            (FirmwareGuestSystemPatchSet.homeViewAdHocInstall, .homeView),
+        ]
+        for (adHocInstall, family) in signatureRepairs {
+            isolate([adHocInstall]) {
+                let library = FirmwareGuestSystemPatchSet.tvOSMISFixLibrary
+                let path = String(library.dropFirst())
+                let executable = "usr/libexec/installd"
+                if on(adHocInstall) {
+                    guard guestDevice.family == family else {
+                        throw ValidationError("\(adHocInstall) is not supported for this guest family.")
                     }
-                    try system.removeItem("hm")
+                    let payload = try VPhoneGuestBinaries.resolve((library as NSString).lastPathComponent)
+                    try system.replaceFile(path, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
+                    try installLibraryAlias(system: system, alias: "hm", target: library)
+                    try patchMachO(system: system, work: work, path: executable,
+                                   preserveEntitlements: true, injectedDylibPath: "/hm")
+                    live.insert(adHocInstall)
+                } else if guestDevice.family == family || priorGuest.contains(adHocInstall) {
+                    if try revertMachO(system: system, work: work, path: executable) {
+                        print("  [+] \(adHocInstall): restored installd from backup")
+                    } else if priorGuest.contains(adHocInstall) {
+                        live.insert(adHocInstall)
+                        throw ValidationError("\(adHocInstall) has no installd backup; cannot safely remove its library.")
+                    }
+                    if try system.exists("hm") {
+                        guard try system.readLink("hm") == library else {
+                            throw ValidationError("Another file uses /hm; leaving it intact.")
+                        }
+                        try system.removeItem("hm")
+                    }
+                    try system.removeItem(path)
                 }
-                try system.removeItem(path)
             }
         }
 
@@ -3220,13 +3304,14 @@ struct VPhoneCustomFirmwareInstaller {
     /// A guest installed before that still carries a load command in each, and
     /// `patchMachO` left the original beside it as `.bak`. The `/mf` alias
     /// existed only for SpringBoard's.
-    private func restoreMISFixTargets(system: VPhoneConfinedDirectory) throws {
+    private func restoreMISFixTargets(system: VPhoneConfinedDirectory, preservingInstalldBackup: Bool = false) throws {
         let targets = [
             "usr/libexec/installd",
             "usr/libexec/misagent",
             "System/Library/CoreServices/SpringBoard.app/SpringBoard",
         ]
         for path in targets where try system.isRegularFile("\(path).bak") {
+            if preservingInstalldBackup && path == "usr/libexec/installd" { continue }
             try system.rename("\(path).bak", to: path)
             print("  [+] \(path): restored the original, libmisfix is inserted at spawn")
         }
@@ -3362,6 +3447,10 @@ struct VPhoneCustomFirmwareInstaller {
             }
             repairGroup.append((FirmwareGuestSystemPatchSet.homePodAudioProduct, "patch-dt-homepod-audio-product",
                                 boardDeviceTree.map { [$0.path] } ?? []))
+        }
+        if guestDevice.family == .homeView,
+           plan != nil || priorGuest.contains(FirmwareGuestSystemPatchSet.homeViewCryptexClass) {
+            repairGroup.append((FirmwareGuestSystemPatchSet.homeViewCryptexClass, "patch-dt-homeview-cryptex-class", []))
         }
         if Self.isFoldable(guestDevice) {
             // Keep the repair in the inverse composition even with no donor
@@ -3839,6 +3928,7 @@ struct VPhoneCustomFirmwareInstaller {
         identifier: String? = nil,
         preserveEntitlements: Bool = false,
         injectedDylibPath: String? = nil,
+        additionalDylibPaths: [String] = [],
     ) throws {
         let backup = "\(path).bak"
         if try !system.exists(backup) {
@@ -3862,8 +3952,8 @@ struct VPhoneCustomFirmwareInstaller {
         for verb in verbs {
             try patch(verb, [staged.path])
         }
-        if let injectedDylibPath {
-            try patch("inject-dylib", [staged.path, injectedDylibPath])
+        for library in [injectedDylibPath].compactMap({ $0 }) + additionalDylibPaths {
+            try patch("inject-dylib", [staged.path, library])
         }
         // The ad-hoc shape, not ldid's: TXM 187.100.3 routes a CodeDirectory
         // without the CS_ADHOC flag into a selector-24 branch that demands a

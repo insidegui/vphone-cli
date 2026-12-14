@@ -548,6 +548,19 @@ struct VPhoneCustomFirmwarePatchHomePodCryptexClassCommand: ParsableCommand {
     }
 }
 
+struct VPhoneCustomFirmwarePatchHomeViewCryptexClassCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "patch-dt-homeview-cryptex-class",
+        abstract: "Give a HomeView device tree its native tvOS Cryptex product class",
+    )
+    @Argument(transform: URL.init(fileURLWithPath:)) var deviceTree: URL
+    @Flag(name: .customLong("dry-run")) var dryRun = false
+
+    func run() throws {
+        try CustomFirmwarePostRestoreDeviceTree.presentHomeViewCryptexClass(at: deviceTree, dryRun: dryRun)
+    }
+}
+
 struct VPhoneCustomFirmwarePatchHomePodAudioProductCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "patch-dt-homepod-audio-product",

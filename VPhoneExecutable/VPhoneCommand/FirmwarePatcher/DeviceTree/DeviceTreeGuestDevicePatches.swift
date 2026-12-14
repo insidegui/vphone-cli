@@ -317,10 +317,24 @@ extension DeviceTreePatcher {
     /// and supply the native HomePod class instead. See developer_disk_images.md.
     static func presentHomePodCryptexClass(in root: DTNode) throws -> (before: Data?, after: Data)? {
         try requireHomePodMini(root)
+        return try presentTVOSCryptexClass(in: root)
+    }
+
+    static func presentHomeViewCryptexClass(in root: DTNode) throws -> (before: Data?, after: Data)? {
+        let models = root.properties.filter { $0.name == "model" }
+        guard models.count == 1, let model = models.first, model.flags == 0,
+              ["HomeAccessory17,1", "HomeAccessory17,2"].contains(String(decoding: model.value.prefix { $0 != 0 }, as: UTF8.self))
+        else {
+            throw PatcherError.invalidFormat("HomeView cryptex class: expected a HomeAccessory17 board tree")
+        }
+        return try presentTVOSCryptexClass(in: root)
+    }
+
+    private static func presentTVOSCryptexClass(in root: DTNode) throws -> (before: Data?, after: Data)? {
         let product = try child(of: root, named: "product")
         let values = product.properties.filter { $0.name == "cryptex1-product-class" }
         guard values.count <= 1 else {
-            throw PatcherError.invalidFormat("HomePod cryptex class: duplicated product class")
+            throw PatcherError.invalidFormat("tvOS cryptex class: duplicated product class")
         }
         var value = UInt32(0xf4).littleEndian
         let bytes = withUnsafeBytes(of: &value) { Data($0) }
@@ -332,7 +346,7 @@ extension DeviceTreePatcher {
         }
         guard property.flags == 0, property.value.count == 4,
               [UInt32(0xf2), UInt32(0xf4)].contains(property.value.loadLE(UInt32.self, at: 0)) else {
-            throw PatcherError.invalidFormat("HomePod cryptex class: expected one concrete iOS or tvOS uint32 product class")
+            throw PatcherError.invalidFormat("tvOS cryptex class: expected one concrete iOS or tvOS uint32 product class")
         }
         guard property.value.loadLE(UInt32.self, at: 0) != 0xf4 else { return nil }
         let before = property.value

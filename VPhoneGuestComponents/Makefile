@@ -113,6 +113,10 @@ HOMEPODDISPLAY_SOURCES := $(call find_sources,HomePodDisplay)
 HOMEPODDISPLAY_INPUTS := $(call find_headers,HomePodDisplay) $(call find_folders,HomePodDisplay)
 CRYPTEXSTAGING := $(STAGE)/cryptexstaging/libvphonecryptexstaging.dylib
 CRYPTEXSTAGING_SOURCE := CryptexStagingFix/libvphonecryptexstaging.c
+HOMEVIEWDEVELOPER := $(STAGE)/homeviewdeveloper/libvphonehomeviewdeveloper.dylib
+HOMEVIEWDEVELOPER_SOURCE := HomeViewDeveloperServices/libvphonehomeviewdeveloper.c
+HOMEVIEWINSTALLLOOKUP := $(STAGE)/homeviewinstalllookup/libvphonehomeviewinstalllookup.dylib
+HOMEVIEWINSTALLLOOKUP_SOURCE := HomeViewInstallLookup/libvphonehomeviewinstalllookup.c
 HOMEPODPERSONA := $(STAGE)/homepodpersona/libvphoneinstallpersona.dylib
 HOMEPODPERSONA_INPUTS := HomePodInstallPersona/libvphoneinstallpersona.c LaunchHook/InstallCoordinationPersona.h
 HOMEPODMISFIX := $(STAGE)/homepodmisfix/libvphonehomepodmisfix.dylib
@@ -157,7 +161,7 @@ GPU_DYNAMIC_LOOKUP_SYMS := \
 VIRTIOSOUND := $(STAGE)/virtiosound/VPhoneVirtIOSound.driver
 VIRTIOSOUND_SOURCES := $(wildcard VirtIOSound/*.m VirtIOSound/*.c)
 VIRTIOSOUND_INCLUDES := $(wildcard VirtIOSound/*.h) VirtIOSound/Info.plist VirtIOSound/AudioServerDriver.tbd
-ARTIFACTS := $(CAMFIX) $(VCAMCAPTURED) $(LAUNCHHOOK) $(SYSTEMHOOK) $(MISFIX) $(HAPTICSFIX) $(BATTERYHEALTHFIX) $(DEVICEHUBFIX) $(DEVICENAME) $(PREFSFIX) $(SIGNINFIX) $(GYROSCOPE) $(ACCELEROMETER) $(HINGE) $(FOLDGUARD) $(FOLDDISPLAY) $(ATTITUDE) $(HOMEPODDISPLAY) $(CRYPTEXSTAGING) $(HOMEPODPERSONA) $(HOMEPODMISFIX) $(HOMEPODSETUP) $(TVSETUPFOCUS) $(GPU_PLUGIN) $(VIRTIOSOUND)
+ARTIFACTS := $(CAMFIX) $(VCAMCAPTURED) $(LAUNCHHOOK) $(SYSTEMHOOK) $(MISFIX) $(HAPTICSFIX) $(BATTERYHEALTHFIX) $(DEVICEHUBFIX) $(DEVICENAME) $(PREFSFIX) $(SIGNINFIX) $(GYROSCOPE) $(ACCELEROMETER) $(HINGE) $(FOLDGUARD) $(FOLDDISPLAY) $(ATTITUDE) $(HOMEPODDISPLAY) $(CRYPTEXSTAGING) $(HOMEVIEWDEVELOPER) $(HOMEVIEWINSTALLLOOKUP) $(HOMEPODPERSONA) $(HOMEPODMISFIX) $(HOMEPODSETUP) $(TVSETUPFOCUS) $(GPU_PLUGIN) $(VIRTIOSOUND)
 PLISTS := $(STAGE)/camfix/libcamfix.plist $(STAGE)/vcamcaptured/libvcamcaptured.plist \
 	$(STAGE)/misfix/libmisfix.plist
 GPU_PROVENANCE := $(STAGE)/gpu/README.md
@@ -203,7 +207,7 @@ gpu: $(GPU_PLUGIN)
 
 package: all
 	@rm -f $(ARCHIVE)
-	@/usr/bin/tar -cf $(ARCHIVE) -C $(STAGE) camfix vcamcaptured launchhook systemhook misfix hapticsfix batteryhealthfix devicehubfix devicename prefsfix signinfix gyroscope accelerometer hinge foldguard attitude homepoddisplay cryptexstaging homepodpersona homepodmisfix homepodsetup tvsetupfocus gpu virtiosound folddisplay
+	@/usr/bin/tar -cf $(ARCHIVE) -C $(STAGE) camfix vcamcaptured launchhook systemhook misfix hapticsfix batteryhealthfix devicehubfix devicename prefsfix signinfix gyroscope accelerometer hinge foldguard attitude homepoddisplay cryptexstaging homeviewdeveloper homeviewinstalllookup homepodpersona homepodmisfix homepodsetup tvsetupfocus gpu virtiosound folddisplay
 	@echo "Packaged $(ARCHIVE)"
 
 test-loader-links:
@@ -446,6 +450,34 @@ $(HOMEPODPERSONA): $(HOMEPODPERSONA_INPUTS)
 		-install_name /usr/lib/libvphoneinstallpersona.dylib \
 		-o $@ $< -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@
+
+$(HOMEVIEWDEVELOPER): $(HOMEVIEWDEVELOPER_SOURCE)
+	@mkdir -p $(STAGE)/homeviewdeveloper
+	xcrun --sdk appletvos clang -arch arm64e -mtvos-version-min=27.2 -Os \
+		-Wall -Wextra -Werror -dynamiclib -install_name /usr/lib/libvphonehomeviewdeveloper.dylib \
+		-o $@ $< -framework CoreFoundation -Wl,-not_for_dyld_shared_cache
+	@codesign --force --sign - $@
+
+$(HOMEVIEWINSTALLLOOKUP): $(HOMEVIEWINSTALLLOOKUP_SOURCE)
+	@mkdir -p $(STAGE)/homeviewinstalllookup
+	xcrun --sdk appletvos clang -arch arm64e -mtvos-version-min=27.2 -Os \
+		-Wall -Wextra -Werror -dynamiclib -install_name /usr/lib/libvphonehomeviewinstalllookup.dylib \
+		-o $@ $< -Wl,-not_for_dyld_shared_cache
+	@codesign --force --sign - $@
+
+.PHONY: test-homeview-install-lookup
+test-homeview-install-lookup:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -Wall -Wextra -Werror \
+		-o $(OUT)/HomeViewInstallLookupTests Tests/HomeViewInstallLookupTests.c
+	@$(OUT)/HomeViewInstallLookupTests
+
+.PHONY: test-homeview-developer-services
+test-homeview-developer-services:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -Wall -Wextra -Werror \
+		-o $(OUT)/HomeViewDeveloperServicesTests Tests/HomeViewDeveloperServicesTests.c -framework CoreFoundation
+	@$(OUT)/HomeViewDeveloperServicesTests
 
 $(CRYPTEXSTAGING): $(CRYPTEXSTAGING_SOURCE)
 	@mkdir -p $(STAGE)/cryptexstaging

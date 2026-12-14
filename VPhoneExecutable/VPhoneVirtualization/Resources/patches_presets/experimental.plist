@@ -93,6 +93,12 @@
 		<string>Block</string>
 		<key>Patches</key>
 		<array>
+			<string>system-lockdownd-exp-homeview_developer_services</string>
+			<string>system-cryptexd-exp-homeview_staging</string>
+			<string>preboot-homeview-exp-cryptex_class</string>
+			<string>kernel-exp-homeview_install_semaphores</string>
+			<string>system-launchd-exp-homeview_install_lookups</string>
+			<string>system-installd-exp-homeview_adhoc</string>
 			<string>system-userprofilesd-exp-keybag_lookup</string>
 			<string>system-breadboard-exp-mach_lookup</string>
 			<string>system-homeview-exp-setup_bypass</string>
