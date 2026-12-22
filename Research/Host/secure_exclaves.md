@@ -1,12 +1,12 @@
 # Secure Exclaves on vPhone
 
-2026-12-22 · vPhone baseline [`e7eda1b3`](https://github.com/Lakr233/vphone-cli/commit/e7eda1b315acc161b54b7574beb1c383f35224c4) · SPTM survey `e40312a1` · Firmware compatibility, step 1
+2026-12-22 · vPhone baseline [`e7eda1b3`](https://github.com/Lakr233/vphone-cli/commit/e7eda1b315acc161b54b7574beb1c383f35224c4) · SPTM survey `e40312a1` · Layout comparison `1241c4ed` · Firmware compatibility, step 1
 
 **Neither cloudOS 26.4 beta (23E5207q) nor 27.2 (24B115) supplies a working Secure Exclaves configuration for vPhone.** Both IPSWs contain ExclaveCore and exclaveOS for the physical `j226cap` board. None of the six virtual board identities selects those components. Their XNU builds also lack the Exclave boot-task section present in the hardware builds. The 27.2 mixed kernel retains this limitation.
 
 The evidence rules out enabling Exclaves on these builds by supplying a bundle or changing a DeviceTree property alone. Whether the `vresearch1` Secure Page Table Monitor (SPTM) could independently start an appropriate Secure Kernel (SK) remains open. No matching virtual-board payload was found, and no SK boot or isolation test was performed.
 
-**The [virtual SPTM survey](#virtual-sptm-compatibility-survey) found no compatible monitor for the 23E5207q J226 kernel.** The same-build virtual monitor supplies the expected `ARM_LARGE_MEMORY` bit at `+0x340`. J226 reads `+0x348` and sees it clear. With the [single E cluster and MTE system registers](#single-e-cluster-and-mte-system-registers) on M2 Max, all 12 mixed retries stopped at this check. All 12 matching virtual kernels started CPU 1. The [physical T8142 monitor](#t8142-sptm-stops-before-the-kernel) stops earlier at an EL2 register read.
+**The [virtual SPTM survey](#virtual-sptm-compatibility-survey) found no compatible monitor for the 23E5207q J226 kernel.** The [boot argument comparison](#sptm-boot-arguments-and-page-tables) explains the panic. T8142 adds tag-storage metadata and the virtual layout includes a reset vector. J226 looks for the memory flags eight bytes past their virtual location. The initial page-table geometry matches, but the translation controls differ. The [physical T8142 monitor](#t8142-sptm-stops-before-the-kernel) stops earlier at an EL2 register read.
 
 The [latest offline link](#final-offline-relink) retained all 194 requested identifiers, 181 executable images and five XNU Exclave boot tasks. I [checked all 36 inferred bindings](#validation-of-the-36-inferred-bindings). Some short functions remain ambiguous and several donor labels misidentify virtual methods. The two [DriverKit records](#preserving-the-two-driverkit-records) now appear with regenerated identity fields.
 
@@ -606,6 +606,68 @@ I retried the unchanged mixed IM4P (SHA-256 `87d023d02aeb792018e0dfa15879ba510a1
 
 **All 12 mixed boots stopped at `Mismatch of ARM_LARGE_MEMORY in SPTM (0)/XNU (0x10) @arm_init_sptm.c:1047` before CPU 1 started.** An additional stock 23E5207q `vphone600` control reached `launchd`. Repeats with the ordinary VMM on 23E5207q, 23E244 and 24B115 reproduced the mixed panic. No run with J226 reached driver attachment or Secure Kernel startup.
 
+### SPTM boot arguments and page tables
+
+**The 23E5207q virtual and J226 kernels agree on the initial page-table geometry. They disagree on the SPTM handoff.** T8142 supplies two fields describing memory for allocation tags. The virtual platform supplies a reset vector that the physical layout omits. The resulting displacement changes twice before the memory flags. J226 also expects different translation controls. A matching page size alone cannot establish runtime compatibility.
+
+#### How the layouts diverge
+
+I traced both [release monitors](#sptm-evidence-and-its-limits) as writers and all four kernelcaches as readers. The [XNU entry convention](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/start_sptm.s#L56-L66) separates ordinary boot arguments from SPTM arguments. All four kernels copy `0x480` bytes of ordinary boot arguments. The [second copy](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L696-L711) takes **`0x348` bytes on VRESEARCH1 and `0x350` bytes on T8142**. The mixed kernel follows the original J226 layout.
+
+Offsets below are relative to the SPTM argument block. Each row describes observed accesses, with field names inferred from the corresponding source and data flow. The [public header](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/sptm.h#L33-L42) imports the private type. Gaps in this table are unclassified.
+
+| Field or use | `vresearch1` → virtual XNU | `t8142` → J226 XNU |
+| --- | --- | --- |
+| [Physical map base and end](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L1704-L1705), first available physical address | `+0x008`, `+0x010`, `+0x018` | Same |
+| [ASID count](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/pmap/pmap.c#L1759-L1763) | `+0x068` | Same |
+| Panic pointer, [start of `libsptm_state`](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L719-L730) | `+0x198`, `+0x1a0` | Same |
+| [Kernel root table physical address](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L1724-L1735) | `+0x1d8` | Same |
+| Tag-storage page count (32 bits) and physical base (64 bits) | No corresponding pair | `+0x2d8`, `+0x2e0` |
+| [Auxiliary kernel collection](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L1476-L1484), three words | `+0x2d8…+0x2e8` | `+0x2e8…+0x2f8` |
+| [SK, XNU and TXM timestamps](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/pexpert/arm/pe_init.c#L372-L378) | `+0x2f0`, `+0x2f8`, `+0x300` | `+0x300`, `+0x308`, `+0x310` |
+| [Virtual reset vector](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L709-L711) | `+0x310` | Absent between the timestamps and I/O data |
+| [I/O ranges and count](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/pmap/pmap_data.c#L376-L379) | `+0x320`, `+0x328` | `+0x328`, `+0x330` |
+| I/O filters and count | `+0x330`, `+0x338` | `+0x338`, `+0x340` |
+| Feature flags | `+0x340` | `+0x348` |
+
+**Why the extra 16 bytes matter.** T8142 reads `/chosen/dram-size`, computes the number of 16 KiB tag-storage pages as `dram_size >> 19` and obtains a physical base separately. Its bounds diagnostic names the two endpoints `sptm_first_tag_storage_paddr` and `sptm_last_tag_storage_paddr`. J226 reconstructs the end as `base + (count << 14)` and adds the count to the number of managed pages when sizing page metadata. This corresponds to one byte per 32 bytes of DRAM, consistent with [four tag bits per 16-byte granule](https://docs.kernel.org/6.2/arm64/memory-tagging-extension.html). For a 4 GiB guest this implies 8,192 pages, or 128 MiB of tag storage. The [MTE prototype](#mte-system-registers) provides no allocation-tag backing.
+
+**Why the final difference is eight bytes.** The three AuxKC words and three timestamps move by 16 bytes. The virtual-only reset-vector slot accounts for eight bytes in the other direction. The I/O records and flags therefore differ by eight bytes. The writer in each monitor sets bit 4 in the final word of its own record. J226's flag load begins exactly at the end of the virtual record.
+
+In all eight [live checks](#live-root-checks-on-m2-max) the three AuxKC words were zero, the I/O range count was four and the filter count was zero. Under J226's interpretation the tag-storage pair would be zero, the range count would occupy the range-pointer slot and the low 32 bits of the virtual flags would give a filter count of 16. J226 panicked before consuming those I/O records.
+
+#### Page-table compatibility
+
+I followed the [kernel pmap initialization](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/pmap/pmap.c#L1725-L1739) to the [16 KiB kernel attributes](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/pmap/pmap.c#L317-L336) in each image. The four [level descriptors](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/pmap/pmap_pt_geometry.h#L60-L68) are byte-identical across all four kernels, including index, validity and descriptor-type masks. The active levels are L1 to L3, with shifts 36, 25 and 14. They cover 64 GiB, 32 MiB and 16 KiB per entry. All four use geometry ID 2, a 47-bit kernel VA range and 2,048 entries per full table.
+
+The [large-memory reservation](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/pmap/pmap.h#L115-L123) is 34 pages or `0x88000` bytes. Each image has exactly that many whole, aligned, zero-filled pages following the argument copies in `__DATA_CONST,__const`, consistent with [`bootstrap_pagetables`](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L377-L382). The symbol is unconfirmed. In every live observation these pages were still zero and the kernel root lay outside them. XNU takes its root from SPTM.
+
+| Translation control | Virtual pair | T8142 and J226 |
+| --- | --- | --- |
+| Monitor's early `MSR TCR_EL1` and kernel attribute value | `0x000800226511a511` | `0x310800336511a511` |
+| `T0SZ`, `T1SZ` | 17, 17 | 17, 17 |
+| Physical address size (`IPS`) | 40 bits | 42 bits |
+| Hardware ASID width (`AS`) | 8 bits | 16 bits |
+| `E0PD1` | Clear | Set |
+| `MTX0`, `MTX1` (bits 60 and 61) | Both clear | Both set |
+
+The [XNU register definitions](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/proc_reg.h#L958-L990) identify the address-size, ASID and `E0PD1` fields. Arm defines [`MTX0` and `MTX1`](https://support.arm.com/documentation/111107/2026-06/AArch64-Registers/TCR-EL1--Translation-Control-Register--EL1-) for [canonical tagging on CPUs that support it](https://arm.jonpalmisc.com/latest_sysreg/AArch64-tcr_el1). Those settings affect tagged address generation even though the descriptor masks match. The M2 Max trials did not exercise this behavior. The physical value is static evidence from two matching images. The physical monitor [stopped before XNU](#t8142-sptm-stops-before-the-kernel), so there is no live T8142 comparison.
+
+#### Live root checks on M2 Max
+
+I ran eight direct boots with the **unmodified `vresearch1` IM4P**. A temporary read-only diagnostic in the standalone VMM sampled CPU 0 at the first hypervisor call where the published SPTM pointer translated to the expected kernel copy. All eight samples had the virtual `TCR_EL1` value, an aligned root in guest RAM at `+0x1d8` matching the base of `TTBR1_EL1`, ordered page-aligned physical map bounds and a page-aligned first available address in RAM.
+
+The [TCR-based and fixed 16 KiB walkers](../../VPhoneHypervisor/vphone_hv_mmu.c#L29-L91) agreed with the loader's expected physical locations for all 40 comparisons across the eight boots. The five locations were the embedded XNU Mach-O header, ordinary boot argument copy, SPTM pointer, SPTM copy and the word at `+0x340`. These are targeted checks of the initial kernel mappings. They do not cover the full address space, later mapping changes, ASID reuse, tag enforcement or SK isolation.
+
+| 23E5207q kernelcache | DeviceTree | `num_asids` | 2 GiB | 4 GiB |
+| --- | --- | ---: | --- | --- |
+| `kernelcache.release.vphone600` | `vphone600ap` | 2,048 | `launchd` 634 ms | `launchd` 643 ms |
+| `kernelcache.release.vresearch101` | `vresearch101ap` | 16,384 | `launchd` 537 ms | `launchd` 542 ms |
+| `kernelcache.release.j226c` | `vphone600ap` | 2,048 | Memory panic | Memory panic |
+| [Final mixed IM4P](#final-offline-relink) | `vphone600ap` | 2,048 | Memory panic | Memory panic |
+
+The ASID count supplied to XNU is a separate software parameter. The `vresearch101ap` tree specifies `pmap-max-asids = 16384`. Both trees ran with the same hardware ASID width. All four J226 runs reproduced the [line 1047 panic](#boot-results-and-the-sptm-mismatch) before CPU 1 or root mount. None exercised J226's later pmap setup.
+
 ### Platform questions beyond the first failures
 
 I ran the [VMM's firmware readers](../../VPhoneHypervisor/vphone_hv_fw.c#L61-L180) on the original release images. Both `j226c` kernelcaches and both T8142 SPTMs parsed with nonzero entry points. Both physical DeviceTrees parsed too. The obstacle is what those images expect the machine to provide.
@@ -815,9 +877,30 @@ ipsw --no-color download pcc --info --urls |
 3. Start with the [E cluster and MTE retry](#reproduce-the-e-cluster-and-mte-retry). Substitute each representative's SPTM, then the paired inputs specified in the [boot results](#boot-results-on-m2-max). For the virtual controls use all four matching components. Compare the panic, `psci_on` and `bench.json` timings. The ordinary VMM reproduces the boot outcomes. Only the temporary observer printed the masked words.
 4. The 65 bounded trials comprised 19 original J226 screens, 12 paired retries and 13 virtual controls (4 seconds each), six original J226 observations and 12 mixed observations (3 seconds each), plus three uninstrumented mixed repeats (5–6 seconds). Count distinct monitors by `tested_build`, since a version string can identify multiple binaries.
 
+### Reproduce the SPTM layout comparison
+
+Use the 23E5207q release inputs in the [monitor survey](#reproduce-the-virtual-sptm-survey), the matching `sptm.t8142.release.im4p` and the [final mix](#final-offline-relink). The offsets below are in the decompressed files. They locate observations for this build only. The [monitor UUIDs](#sptm-evidence-and-its-limits) and [kernel UUIDs](#xnu-build-support) distinguish the builds. The symbol database's `kernelcache.release.vphone600` JSON was unavailable and the shipped donor map did not label these functions.
+
+1. For each monitor, follow the [cold entry arguments](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/start_sptm.s#L37-L60) with `ARM64Disassembler`. Use the address passed in `x2` as the origin for the stores. Cross-check the ASID word against the `pmap-max-asids` property lookup. The physical writer's extra count comes from `dram-size`. Its base and limit recur in the tag-storage bounds diagnostic.
+2. In each `com.apple.kernel`, follow the two copy calls and the global pointer published after the second one. Use [KDKRecovery](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KDK/KDKRecovery.swift#L157-L194) references to both the pointer and copy. Confirm the load widths and paired reads in the disassembly. The virtual and J226 helper initializers each have the same 24 load instructions from the input, with the last at `libsptm_state + 0xd8`. Identical accesses do not prove identical contents.
+3. Follow the kernel pmap's attribute assignment and its fixed-up level-info pointer. Compare all four seven-word descriptors (224 bytes), the root and leaf levels, page size, shift, geometry ID, VA mask and TCR. Cross-check the TCR against each monitor's early register write. Count complete, aligned, zero-filled 16 KiB pages after the copies in the same section.
+4. Repeat the [E cluster and MTE comparison](#reproduce-the-e-cluster-and-mte-retry) at 2,048 and 4,096 MiB with the four inputs in the [live checks](#live-root-checks-on-m2-max), using a four-second watchdog. Use the ordinary VMM to compare the panic and boot milestones. For the extra observations I used a scratch build of `1241c4ed` that compared the two walkers against the [staged collection](../../VPhoneHypervisor/vphone_hv_boot.c#L1819-L1823) and recorded counts and equality checks. It did not change boot arguments, guest registers, tables, firmware or panic behavior.
+
+| Monitor | Cold `x2` setup | Tag count and base stores | Final flags store | Early TCR write |
+| --- | ---: | --- | ---: | ---: |
+| `vresearch1` | `0xae5a8` | Absent | `0xaea28` | `0x940a8` |
+| `t8142` | `0xbc5ec` | `0xbc844`, `0xbc850` | `0xbcaa8` | `0x9c0b8` |
+
+| Collection | SPTM copy size instruction | Root load | First I/O range load | Kernel attributes | Level descriptors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `vphone600` | `0x1d50824` | `0x1d51150` | `0x1d4d97c` | `0x69cae8` | `0x9978` |
+| `vresearch101` | `0x1ba8824` | `0x1ba9150` | `0x1ba597c` | `0x68cae8` | `0x9978` |
+| `j226c` | `0x2a28400` | `0x2a28dac` | `0x2a255a0` | `0xa36ba0` | `0xa448` |
+| Mixed | `0x2ac4400` | `0x2ac4dac` | `0x2ac15a0` | `0xa46ba0` | `0xa448` |
+
 ## Decision for the next phase
 
-**Keep the mixed IM4P experimental.** The virtual kernels and J226 already agree on the two memory settings. Before another monitor swap, establish whether the candidate and J226 agree on the full SPTM boot argument layout, bootstrap page-table reservations and runtime monitor interface. The location of one flag field cannot establish compatibility. Secondary CPU startup on J226, memory-tag enforcement, AMX context switching, interrupt setup and driver attachment remain open. For the physical monitor, establish the guest execution level and register behavior it expects before testing the payload.
+**Keep the mixed IM4P experimental.** The [initial page tables](#page-table-compatibility) support the sampled kernel mappings. The [argument layouts](#how-the-layouts-diverge) disagree on tag storage, auxiliary image metadata, timestamps, reset handling and I/O metadata as well as the location of the flags. A further monitor candidate needs evidence for these fields and for J226's translation controls. The next independent questions are how the platform supplies allocation-tag storage and whether its runtime pmap interface supports the J226 configuration. Secondary CPU startup on J226, AMX context switching, interrupts and driver attachment remain untested. For the physical monitor, establish the guest execution level and register behavior it expects before testing the payload.
 
 The final mix meets the [production mixer's identifier check](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KernelCacheMixer.swift#L366-L378). That check cannot detect the changed DriverKit identity fields. The earlier build-root issue remains. Before adopting a recipe, test the matching DriverKit 23.0 bundles against the archived dictionaries and check the short wrappers, getters and destructor against an exact T8142 symbol source if one becomes available.
 
