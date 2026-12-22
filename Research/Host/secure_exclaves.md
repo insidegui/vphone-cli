@@ -6,7 +6,7 @@
 
 The evidence rules out enabling Exclaves on these builds by supplying a bundle or changing a DeviceTree property alone. Whether the `vresearch1` Secure Page Table Monitor (SPTM) could independently start an appropriate Secure Kernel (SK) remains open. No matching virtual-board payload was found, and no SK boot or isolation test was performed.
 
-**The [CSSC prototype on M2 Max](#cssc-emulation-on-m2-max) took the mixed kernelcache past 45 scalar min/max instructions in early XNU.** The next blocker is a memory-tagging instruction, `msr TCO, #1`. The original J226 kernel reached the same fault. The [physical T8142 monitor](#t8142-sptm-stops-before-the-kernel) stopped earlier at an EL2 register read. The stock virtual configuration reached `launchd`.
+**The [AMX prototype](#amx-emulation-on-m2-max) took the 23E5207q mixed kernel past AMX identification on M2 Max.** With [CSSC](#cssc-emulation-on-m2-max) and the [MTE instruction prototype](#mte-instruction-prototype-on-m2-max) also enabled, all three J226 collections now panic on CPU cluster type 0. XNU read the AMX ID once and used no emulated AMX operations. A separate HVF guest verified a small FP32 computation in software. The virtual control reaches `launchd`. The [physical T8142 monitor](#t8142-sptm-stops-before-the-kernel) stops earlier at an EL2 register read.
 
 The [latest offline link](#final-offline-relink) retained all 194 requested identifiers, 181 executable images and five XNU Exclave boot tasks. I [checked all 36 inferred bindings](#validation-of-the-36-inferred-bindings). Some short functions remain ambiguous and several donor labels misidentify virtual methods. The two [DriverKit records](#preserving-the-two-driverkit-records) now appear with regenerated identity fields.
 
@@ -20,10 +20,10 @@ The Secure Enclave Processor (SEP) is a different subsystem. Running Apple SEPOS
 
 | Area | Implemented at this revision | Implication for research |
 | --- | --- | --- |
-| CPU and boot | [ARM64 vCPUs, GIC and SMP](../../VPhoneHypervisor/vphone_hv_main.c#L648), direct boot from staged firmware, OpenAVB for DFU | The VMM controls initial machine state. Normal boot skips iBoot, so the VMM must account for its firmware handoff. |
-| Privileged execution | Apple SPTM and Trusted Execution Monitor (TXM) images, [instruction translation](../../VPhoneHypervisor/vphone_hv_boot.c#L733), guarded register state, [shadow page tables](../../VPhoneHypervisor/vphone_hv_shadow.c#L267) | Running monitor code demonstrates execution compatibility. Enforcing separate XNU, SPTM and SK memory views is a further requirement. |
+| CPU and boot | [ARM64 vCPUs, GIC and SMP](../../VPhoneHypervisor/vphone_hv_main.c#L652), direct boot from staged firmware, OpenAVB for DFU | The VMM controls initial machine state. Normal boot skips iBoot, so the VMM must account for its firmware handoff. |
+| Privileged execution | Apple SPTM and Trusted Execution Monitor (TXM) images, [instruction translation](../../VPhoneHypervisor/vphone_hv_boot.c#L739), guarded register state, [shadow page tables](../../VPhoneHypervisor/vphone_hv_shadow.c#L267) | Running monitor code demonstrates execution compatibility. Enforcing separate XNU, SPTM and SK memory views is a further requirement. |
 | SEP | [Separate VM](../../VPhoneHypervisor/vphone_hv_sep_vcpu.c#L801), OpenSEP, SEPOS, mailbox and storage | Useful precedent for a separately isolated service model. A separate VM would change Apple's shared-core scheduling semantics. |
-| Devices | [VirtIO disk, networking, sound, input, VSock, balloon, shared files, power, graphics, video, scaler and USB](../../VPhoneHypervisor/vphone_hv_main.c#L757) | [Custom VirtIO devices](../../VPhoneHypervisor/vphone_hv_periph.h#L123) could model sensors, thermal events and power transitions with suitable guest drivers. |
+| Devices | [VirtIO disk, networking, sound, input, VSock, balloon, shared files, power, graphics, video, scaler and USB](../../VPhoneHypervisor/vphone_hv_main.c#L769) | [Custom VirtIO devices](../../VPhoneHypervisor/vphone_hv_periph.h#L123) could model sensors, thermal events and power transitions with suitable guest drivers. |
 | Inspection | [Pause, resume, warm snapshots, GDB and RAM access](../../VPhoneHypervisor/vphone_hv_embed.h#L79) | Useful for repeatable observations. Snapshots and inspection interfaces would need an explicit policy for private state. |
 
 ### Security boundary
@@ -91,13 +91,13 @@ Both virtual monitors contain `CL4-entry`, `ExclaveOSIntegrityCatalog`, `Exclave
 ### What vPhone passes to the monitor
 
 1. The [hybrid restore manifest](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/Manifest/FirmwareManifest.swift#L415-L457) selects cloudOS monitors and a virtual kernel, then imports the guest OS and its static trust cache. It does not import the six Exclave components from a physical board.
-2. [Preboot staging](../../VPhoneKit/VPhoneCoreKit/VirtualMachine/VPhoneBootCommand.swift#L476-L546) and the [normal loader](../../VPhoneHypervisor/vphone_hv_boot.c#L1611-L1618) have no SK payload or ExclaveOS catalog input.
-3. The [DeviceTree handoff](../../VPhoneHypervisor/vphone_hv_boot.c#L1864-L1892) populates `cl4-entropy` but writes an all-ones address and zero length for every `CL4-*` entry, including code, data and entry point. These are empty placeholders.
+2. [Preboot staging](../../VPhoneKit/VPhoneCoreKit/VirtualMachine/VPhoneBootCommand.swift#L476-L546) and the [normal loader](../../VPhoneHypervisor/vphone_hv_boot.c#L1619-L1626) have no SK payload or ExclaveOS catalog input.
+3. The [DeviceTree handoff](../../VPhoneHypervisor/vphone_hv_boot.c#L1872-L1900) populates `cl4-entropy` but writes an all-ones address and zero length for every `CL4-*` entry, including code, data and entry point. These are empty placeholders.
 4. The [trap handler](../../VPhoneHypervisor/vphone_hv_trap.c#L189-L199) recognizes an SK resume tag during SPTM exception bookkeeping. This is independent of booting the domain.
 
 ## Can j226cap be the kernelcache base?
 
-The [existing mixer](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KernelCacheKDK.swift#L64-L139) can select kexts from multiple sources while keeping the base XNU and its kernel programming interfaces (KPIs). All 15 [base recipes](../../VPhoneExecutable/VPhoneVirtualization/Resources/kernelcache_recipes/README.md) use `kernelcache.release.vresearch101`. The [firmware pipeline](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/Pipeline/FirmwarePipelineComponents.swift#L348-L382) takes the pristine `RestoreKernelCache` from the selected virtual identity. The [recipe lookup](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KernelCacheRecipes.swift#L170-L180) requires a matching hash and guest family. Neither `j226c` collection has a recipe. SPTM is a [separate firmware input](../../VPhoneHypervisor/vphone_hv_boot.c#L1611-L1628) outside the mixer's control.
+The [existing mixer](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KernelCacheKDK.swift#L64-L139) can select kexts from multiple sources while keeping the base XNU and its kernel programming interfaces (KPIs). All 15 [base recipes](../../VPhoneExecutable/VPhoneVirtualization/Resources/kernelcache_recipes/README.md) use `kernelcache.release.vresearch101`. The [firmware pipeline](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/Pipeline/FirmwarePipelineComponents.swift#L348-L382) takes the pristine `RestoreKernelCache` from the selected virtual identity. The [recipe lookup](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KernelCacheRecipes.swift#L170-L180) requires a matching hash and guest family. Neither `j226c` collection has a recipe. SPTM is a [separate firmware input](../../VPhoneHypervisor/vphone_hv_boot.c#L1619-L1636) outside the mixer's control.
 
 ### What the donor covers
 
@@ -327,13 +327,13 @@ The builder records absolute paths, so another staged root can change the output
 
 ## 23E5207q boot results
 
-**The baseline mixed image entered XNU with the virtual monitor and stopped at scalar `UMIN`.** The [CSSC retry](#cssc-emulation-on-m2-max) advances beyond this point. With the physical monitor the first blocker moved earlier, to a read of `TPIDR_EL2` inside SPTM. The original Apple images reproduced both failures independently of the six additions.
+**The baseline mixed image entered XNU with the virtual monitor and stopped at scalar `UMIN`.** The [CSSC retry](#cssc-emulation-on-m2-max) reached TCO, the [MTE retry](#mte-instruction-prototype-on-m2-max) reached AMX identification and the [AMX retry](#amx-emulation-on-m2-max) reached CPU cluster selection. With the physical monitor the first blocker moved earlier, to a read of `TPIDR_EL2` inside SPTM. The original Apple images reproduced both failures independently of the six additions.
 
 ### Test setup and controls
 
 I built the repository's [standalone VMM](../../VPhoneHypervisor/Makefile) at `e7eda1b3` and ran it on an M2 Max, macOS 27.2.1 (`26B131`). The mixed input was the [final 194-ID IM4P](#final-offline-relink), SHA-256 `87d023d02aeb792018e0dfa15879ba510a19a10841383f2660c79cf305aa35d6`. Each configuration used a separate scratch folder, two vCPUs, 4 GiB RAM, headless display, PCI, OpenSEP and the release vphone600 SEP firmware. I disabled paravirtual graphics and persistent translation caching. There was no installed VM disk, host network bridge or shared folder.
 
-These were [direct boots](../../VPhoneHypervisor/vphone_hv_boot.c#L1611-L1634) into the IPSW's restore ramdisk `094-39914-031.dmg` with its trust cache and the shared release TXM. The DeviceTree was `vphone600ap` except for the last row. The VMM still supplied virtual hardware and its normal monitor handoff, including empty CL4 ranges. The runs tested early execution. They did not attempt a restore, an installed OS boot or an SK launch.
+These were [direct boots](../../VPhoneHypervisor/vphone_hv_boot.c#L1619-L1642) into the IPSW's restore ramdisk `094-39914-031.dmg` with its trust cache and the shared release TXM. The DeviceTree was `vphone600ap` except for the last row. The VMM still supplied virtual hardware and its normal monitor handoff, including empty CL4 ranges. The runs tested early execution. They did not attempt a restore, an installed OS boot or an SK launch.
 
 | SPTM | Kernelcache | Furthest confirmed point | How the run ended |
 | --- | --- | --- | --- |
@@ -355,17 +355,17 @@ With the mixed image the last monitor message was `TXM bootstrap complete.` The 
 
 The faulting instruction was `umin x8, x11, x8`. Arm specifies [scalar UMIN (register)](https://support.arm.com/documentation/ddi0602/2023-09/Base-Instructions/UMIN--register---Unsigned-Minimum--register--) as part of FEAT_CSSC. This host reported `hw.optional.arm.FEAT_CSSC: 0`. The guest raised a synchronous exception with `ESR_EL1 = 0x02000000` (exception class zero). I verified that the instruction in guest memory at the saved address still matched the original file. The same instruction faulted at boot-segment offset `+0x49a4` in all three T8142 kernels.
 
-This failure ended the run in about 0.3–0.4 seconds with 125 hypervisor calls, well before either the 8- or 12-second watchdog. The [vector handler](../../VPhoneHypervisor/vphone_hv_trap.c#L1255-L1272) received slot zero (`0x47e0`) outside guarded execution and returned false with emulation off. That [ends the vCPU loop](../../VPhoneHypervisor/vphone_hv_vcpu.c#L1864), but the [CLI worker](../../VPhoneHypervisor/vphone_hv_cli.c#L91-L98) still returned zero. **Exit status alone would have classified this failed boot as a success.**
+This failure ended the run in about 0.3–0.4 seconds with 125 hypervisor calls, well before either the 8- or 12-second watchdog. The [vector handler](../../VPhoneHypervisor/vphone_hv_trap.c#L1333-L1350) received slot zero (`0x47e0`) outside guarded execution and returned false with emulation off. That [ends the vCPU loop](../../VPhoneHypervisor/vphone_hv_vcpu.c#L1872), but the [CLI worker](../../VPhoneHypervisor/vphone_hv_cli.c#L91-L98) still returned zero. **Exit status alone would have classified this failed boot as a success.**
 
 ### T8142 SPTM stops before the kernel
 
-The monitor itself executed `mrs x8, TPIDR_EL2` from guest EL1. Arm's [TPIDR_EL2 access rules](https://support.arm.com/documentation/ddi0601/2024-03/AArch64-Registers/TPIDR-EL2--EL2-Software-Thread-ID-Register) make that read undefined at EL1 in the absence of the relevant nested virtualization behavior. The [VMM creates the default VM](../../VPhoneHypervisor/vphone_hv_main.c#L648-L649) and [starts CPU 0 at EL1](../../VPhoneHypervisor/vphone_hv_cli.c#L91-L94). This Mac also reported no guest EL2 support.
+The monitor itself executed `mrs x8, TPIDR_EL2` from guest EL1. Arm's [TPIDR_EL2 access rules](https://support.arm.com/documentation/ddi0601/2024-03/AArch64-Registers/TPIDR-EL2--EL2-Software-Thread-ID-Register) make that read undefined at EL1 in the absence of the relevant nested virtualization behavior. The [VMM creates the default VM](../../VPhoneHypervisor/vphone_hv_main.c#L652-L653) and [starts CPU 0 at EL1](../../VPhoneHypervisor/vphone_hv_cli.c#L91-L94). This Mac also reported no guest EL2 support.
 
 All five T8142 monitor runs recorded the same saved instruction and exception class, 21 hypervisor calls and no kernel output. The watchdog found CPU 0 in the monitor's wait loop. In the mixed case the count stayed at 21 with watchdog limits of 3, 8 and 12 seconds. Changing the kernelcache or substituting the J226 DeviceTree did not move this failure. This establishes an early monitor execution requirement for this build. It does not establish the requirements of the Secure Kernel itself.
 
 ### How the fault sites were verified
 
-I first reproduced the stops with the standalone VMM's verbose exit log and benchmark JSON. I then used a scratch build with additional logging only. It recorded the [loaded segment ranges](../../VPhoneHypervisor/vphone_hv_boot.c#L1715-L1755), stop reason, saved execution mode and the instruction at the translated exception return address. I used [the VMM's guest address translation](../../VPhoneHypervisor/vphone_hv_mmu.c#L91-L103) to map `ELR_EL1` to a physical address, subtracted the loaded segment base and added the segment's file offset. I compared the word with the decompressed input and decoded it with `ARM64Disassembler`. No exception handling or guest instruction behavior changed for this check.
+I first reproduced the stops with the standalone VMM's verbose exit log and benchmark JSON. I then used a scratch build with additional logging only. It recorded the [loaded segment ranges](../../VPhoneHypervisor/vphone_hv_boot.c#L1723-L1763), stop reason, saved execution mode and the instruction at the translated exception return address. I used [the VMM's guest address translation](../../VPhoneHypervisor/vphone_hv_mmu.c#L91-L103) to map `ELR_EL1` to a physical address, subtracted the loaded segment base and added the segment's file offset. I compared the word with the decompressed input and decoded it with `ARM64Disassembler`. No exception handling or guest instruction behavior changed for this check.
 
 | Mixed run with virtual tree | Saved `ELR_EL1` | Guest physical address | Segment and relative offset | Decompressed file offset |
 | --- | --- | --- | --- | --- |
@@ -378,9 +378,9 @@ The unmodified and rebuilt J226 controls put the XNU instruction at file offset 
 
 ### CSSC emulation on M2 Max
 
-**The mixed kernel passed the original `UMIN` fault. The next confirmed fault is `msr TCO, #1` during a string comparison in early XNU.** The original and relinked J226 controls reproduced it. All three stopped before the first UART byte or secondary CPU start.
+**The mixed kernel passed the original `UMIN` fault. The next confirmed fault with CSSC alone was `msr TCO, #1` during a string comparison in early XNU.** The original and relinked J226 controls reproduced it. All three stopped before the first UART byte or secondary CPU start.
 
-I rebuilt the standalone VMM with the [CSSC decoder](../../VPhoneHypervisor/vphone_hv_xlat.c#L6-L43) and an opt-in [exception handler](../../VPhoneHypervisor/vphone_hv_trap.c#L708-L740). I kept the 23E5207q inputs, virtual `vresearch1` SPTM, `vphone600ap` tree and restore ramdisk from the [baseline](#test-setup-and-controls). The mixed IM4P hash was unchanged. The separate `t8142` monitor failure precedes this path.
+I rebuilt the standalone VMM with the [CSSC decoder](../../VPhoneHypervisor/vphone_hv_xlat.c#L45-L82) and an opt-in [exception handler](../../VPhoneHypervisor/vphone_hv_trap.c#L745-L791). I kept the 23E5207q inputs, virtual `vresearch1` SPTM, `vphone600ap` tree and restore ramdisk from the [baseline](#test-setup-and-controls). The mixed IM4P hash was unchanged. The separate `t8142` monitor failure precedes this path.
 
 | Kernelcache | CSSC fallback | Emulations on CPU 0 | Result |
 | --- | --- | ---: | --- |
@@ -398,7 +398,7 @@ The three J226 configurations gave the same counts with 5- and 12-second watchdo
 
 The decoder supports scalar W and X forms of `ABS`, `CNT`, `CTZ`, `SMAX`, `UMAX`, `SMIN` and `UMIN`. The min/max forms take a register or an eight-bit immediate, [signed](https://support.arm.com/documentation/ddi0602/2025-09/Base-Instructions/SMAX--immediate---Signed-maximum--immediate--) or [unsigned](https://support.arm.com/documentation/ddi0602/2025-09/Base-Instructions/UMAX--immediate---Unsigned-maximum--immediate--) as appropriate. [Arithmetic tests](../../VPhoneHypervisor/Tests/CSSCTests.c) use [assembler-generated words](../../VPhoneHypervisor/Tests/CSSCInstructions.s) and C reference results, including every immediate encoding. [Register tests](../../VPhoneHypervisor/Tests/CSSCTrapTests.c) exercise the HVC handler with simulated register state and check flags, PC, aliased operands, zero registers and rejection of unrelated exceptions.
 
-The CSSC fallback adds no writes to guest code and leaves CPU feature registers unchanged. Once XNU installs its own vectors the fallback no longer sees these exceptions. It provides no EL0 or guarded-mode coverage and makes no timing guarantees. The repository's separate [kernel CSSC fallback](../Guest/iphone_duo_bringup.md#kernel-cssc-fallback-2026-10-25) handles EL0 instructions after XNU is running. It cannot receive this early EL1 fault.
+The CSSC fallback adds no writes to guest code and leaves CPU feature registers unchanged. With CSSC alone, the fallback loses visibility when XNU installs its own vectors. The [MTE experiment](#mte-instruction-prototype-on-m2-max) adds a second opportunity at those vectors. It provides no EL0 or guarded-mode coverage and makes no timing guarantees. The repository's separate [kernel CSSC fallback](../Guest/iphone_duo_bringup.md#kernel-cssc-fallback-2026-10-25) handles EL0 instructions after XNU is running. It cannot receive this early EL1 fault.
 
 #### Distinguishing the first fault from the vector loop
 
@@ -415,6 +415,108 @@ The [matched map](#t8142-symbol-map-and-link-retry) labels the original comparis
 
 Arm specifies that [`MSR` immediate writes to PSTATE.TCO](https://support.arm.com/documentation/ddi0602/2025-09/Base-Instructions/MSR--immediate---Move-immediate-value-to-special-register-) require FEAT_MTE. This M2 Max reported `hw.optional.arm.FEAT_MTE = 0` and `hw.optional.arm.FEAT_MTE2 = 0`. The CSSC prototype leaves memory tagging untouched. Handling a TCO write alone would provide no evidence of tag storage, checking or fault delivery.
 
+### MTE instruction prototype on M2 Max
+
+**With CSSC and the MTE prototype enabled and AMX emulation off, the 23E5207q mixed kernel passed the TCO fault and printed its first XNU panic.** The original and relinked J226 controls printed the same message.
+
+```text
+panic: AMXIDR_EL1 doesn't advertise any known version of AMX @machine_routines_apple.c:174
+Kernel panicked very early before serial init, spinning forever...
+```
+
+This retry used the [same direct boot setup](#test-setup-and-controls) on the M2 Max, with `vresearch1`, the virtual DeviceTree and the restore ramdisk. I compared all four kernelcache inputs byte for byte with the originals from the previous experiment. The new code runs in the standalone VMM. It leaves the source IM4Ps unchanged.
+
+| Kernelcache | CSSC | MTE prototype | CSSC emulations | Hypervisor calls | Outcome |
+| --- | --- | --- | ---: | ---: | --- |
+| Mixed | Off | Off or on | 0 | 125 | Original `UMIN` fault |
+| Mixed | On | Off | 45 | 178 | TCO fault and vector loop |
+| Mixed | On | On | 54 | 352 | AMX panic, watchdog at 12 seconds |
+| Original and relinked `j226c` | On | On | 54 each | 352 each | Same panic, watchdog at 6 seconds |
+| Original `vphone600` | On | On | 0 | Varies | Mounted `md0` at 612 ms and reached `launchd` at 621 ms, zero TCO accesses |
+
+The mixed run recorded its first output at 355 ms. All three J226 configurations wrote 158 characters through the [early console hook](../../VPhoneHypervisor/vphone_hv_trap.c#L1437). That hook sets `first_uart` and increments `hvc.uart_putc` in the benchmark JSON. The separate [UART MMIO counter](../../VPhoneHypervisor/vphone_hv_mmio.c#L164) stayed at zero. No second CPU, root mount, driver attachment or Secure Kernel startup was observed.
+
+#### How far the emulator goes
+
+Arm distinguishes [instruction-only MTE from in-memory allocation tags and checking](https://support.arm.com/documentation/ddi0601/2024-03/AArch64-Registers/ID-AA64PFR1-EL1--AArch64-Processor-Feature-Register-1?lang=en). This prototype implements a **subset of the instructions**. It makes no change to the guest's reported MTE level.
+
+- The [opt-in gate](../../VPhoneHypervisor/vphone_hv_main.c#L663-L672) requires an HVF guest MTE field of zero and a direct ramdisk boot. The [VMM translator](../../VPhoneHypervisor/vphone_hv_boot.c#L770-L775) converts TCO accesses in the kernel's executable and boot segments into hypervisor calls. This includes the first instruction of the synchronous vectors, where waiting for another undefined-instruction exception would cause recursion.
+- The [handler](../../VPhoneHypervisor/vphone_hv_trap.c#L793-L817) keeps a TCO bit per vCPU. It accepts immediate writes and register reads and writes. On a synchronous vector entry it first checks whether the interrupted instruction can be emulated. If so, the interrupted code resumes with TCO preserved. Otherwise XNU continues through its own vector. The prototype does not model TCO across all exception returns.
+- The [register emulator](../../VPhoneHypervisor/vphone_hv_xlat.c#L6-L43) handles `ADDG`, `SUBG`, `IRG`, `GMI`, `SUBP` and `SUBPS` in the unguarded EL1 path. With allocation tag access disabled, [Arm's tag selection rules](https://www.scs.stanford.edu/~zyedidia/arm64/shared_pseudocode.html) give a zero tag for `ADDG`, `SUBG` and `IRG`. These operations were exercised in [tests](../../VPhoneHypervisor/Tests/MTETests.c). The boot trace exercised only the two immediate TCO writes.
+
+**Memory protection remains unimplemented.** The VMM has no allocation-tag store, `LDG`/`STG` emulation, ordinary load/store tag checks or tag fault delivery. [Hypervisor.framework maps memory at page granularity](https://developer.apple.com/documentation/hypervisor/hv_vm_map%28_%3A_%3A_%3A_%3A%29). The existing VMM receives no callback for each permitted native memory access. A faithful software model would need to observe relevant accesses, associate tags with physical 16-byte granules across aliases, enforce checks and deliver faults. A TCO register alone cannot test any of those properties.
+
+#### Locating the AMX panic
+
+A diagnostic build logged TCO transitions and the final unguarded system-register reads. I compared the translated addresses with the loaded segments and decoded the original instructions with `ARM64Disassembler`. All offsets below are in the decompressed collection.
+
+| Kernelcache | TCO set | TCO cleared | Final identification read |
+| --- | --- | --- | --- |
+| Mixed | `0x28d751c` | `0x28d7664` | `0x2ad5fb4` |
+| Original and relinked `j226c` | `0x283b51c` | `0x283b664` | `0x2a39fb4` |
+
+Nine further CSSC instructions arrived through the XNU vectors, seven `UMIN`, one `UMAX` and one `ABS`. The last saved exception address identifies a handled instruction. The panic text and register trace identify the subsequent failure.
+
+In each case the [VMM register handler](../../VPhoneHypervisor/vphone_hv_trap.c#L507-L528) returned zero for `mrs x8, S3_6_C15_C2_7`. In the mixed run the instruction was at guest PC `0xfffffe0029d2dfb4`, physical address `0x85c19fb4`. The zero path references the AMXIDR diagnostic at file offset `0x5dcbb` and supplies line 174. This identifies the guest-visible value that led to the panic. It says nothing about the physical Mac's AMX version. The [public XNU source at that line](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm/machine_routines_apple.c#L169-L180) differs from the shipping kernel.
+
+### AMX emulation on M2 Max
+
+**The M2 Max executed Apple AMX in a macOS process. The same instructions faulted in a default Hypervisor.framework VM.** The [software prototype](../../VPhoneHypervisor/vphone_hv_amx.c) completed a small matrix computation in the VM. The 23E5207q mixed kernel used only the identification register before it reached a different panic.
+
+#### Native execution and software comparison
+
+I found no public Apple AMX enable switch, register file or save/restore API in the [Hypervisor.framework](https://developer.apple.com/documentation/Hypervisor) headers in the macOS 27.3 SDK. The `hv_vcpu_get_sme_state` and `hv_vcpu_get_sme_za_reg` interfaces in `hv_vcpu.h` describe Arm SME. They do not expose Apple's AMX instruction set. I tested the default VM configuration used by vPhone on macOS 27.2.1 (26B131). These observations cover this host and API configuration.
+
+The [Swift probe](../../VPhoneHypervisor/Tests/AMXProbe.swift) uses two 16 KiB guest pages, one for code and vectors and one for data, with a fresh vCPU per case. It loads two vectors of 16 floats starting at 1 and 2. The [common assembly sequence](../../VPhoneHypervisor/Tests/AMXInstructions.s) runs `SET`, `LDX`, `LDY`, `FMA32`, `STZ`, `CLR`. Starting with a zero accumulator, the first output row should be 2, 4, …, 32. The raw guest tests run without vPhone's instruction translator or register model.
+
+| Test | Observed result |
+| --- | --- |
+| Host process, explicit native test | All 16 output floats matched |
+| EL1 control | Moved 42 to X4 and reached the completion HVC |
+| EL1 read of `S3_6_C15_C2_7` | HVF system-register exit `0x623fbc85`. The read did not complete |
+| EL1 write of `0x100` to `S3_4_C15_C1_4` as seen in XNU | HVF system-register exit `0x62393c82`. The write did not complete |
+| Raw guest EL1 and EL0 computation | Both faulted on `SET` at entry + 16. Guest `ESR_EL1 = 0xfe000003`, vector slots 4 and 8 respectively |
+| EL1 with the [vPhone exception dispatcher](../../VPhoneHypervisor/Tests/AMXProbe.h) | Six instructions emulated, completion HVC reached, all 16 floats matched |
+
+The raw tests distinguish a guest synchronous exception from an HVF system-register exit. The probe's vectors report exceptions with HVC. Simply returning a version to XNU cannot make the guest execute AMX natively. Only the explicit host test runs AMX directly. The VMM implements the guest operations in software.
+
+#### What the prototype models
+
+- `VPHONE_HV_EXPERIMENTAL_AMX=1` selects a [direct ramdisk experiment](../../VPhoneHypervisor/vphone_hv_main.c#L658-L662). It defaults off and excludes DFU, disk boot and snapshot restore. [Warm snapshot saves](../../VPhoneHypervisor/vphone_hv_vcpu.c#L861-L869) are unavailable with the experiment enabled. The AMX change uses existing register and vector handling. It adds no guest binary patch or translation-cache variant.
+- The [unguarded register handler](../../VPhoneHypervisor/vphone_hv_trap.c#L514-L521) exposes read-only `AMXIDR_EL1 = 1`. In the mixed collection, the read at `0x2ad5fb4` is followed by tests of bits 5 through 0. Bit 0 selects version 1 at `0x2ad5fd8`. This is the lowest version recognized by this kernel. It is a synthetic choice, with no measurement of the host's version or claim of complete v1 support.
+- The [exception handler](../../VPhoneHypervisor/vphone_hv_trap.c#L720-L765) accepts the observed syndrome at an unguarded EL1 synchronous vector, validates the saved state and decodes the interrupted instruction. Each vCPU has private X, Y and Z registers. The model supports `SET` and `CLR`, [single-row loads and stores](https://github.com/corsix/amx/blob/main/ldst.md) for all three banks and aligned, unmasked [FP32 matrix multiply-accumulate](https://github.com/corsix/amx/blob/main/fma.md). Instruction fields follow the [community description of Apple AMX encodings](https://github.com/corsix/amx/blob/main/aarch64.md). [Unit tests](../../VPhoneHypervisor/Tests/AMXTests.c) check all 256 results after two accumulations, nonzero row selection, register isolation and bounds.
+- Transfers are limited to 64 bytes inside guest DRAM above the firmware reservation while stage 1 translation is off. Unsupported modes and addresses remain unhandled. There is no EL0 emulation, translated data access, full floating-point environment, lazy ownership or guest thread context management. This cannot establish AMX isolation or run arbitrary AMX applications.
+
+#### Mixed boot with AMX enabled
+
+I byte-compared all four kernelcaches with the previous inputs and kept the virtual monitor, virtual DeviceTree, restore ramdisk, two vCPUs and 4 GiB of RAM. CSSC and the MTE instruction prototype were on throughout. The comparison used verbose logging and disabled the translation cache.
+
+| Kernelcache | AMX experiment | ID reads / emulated / rejected | CSSC operations | Outcome |
+| --- | --- | --- | ---: | --- |
+| Mixed, 4 s | Off | Counters off | 54 | Original AMXIDR panic, 352 hypervisor calls |
+| Mixed, 5 s and 12 s | On | 1 / 0 / 0 | 635 | Cluster panic, 933 calls each |
+| Original and relinked `j226c`, 5 s and 6 s each | On | 1 / 0 / 0 per run | 635 | Same cluster panic, 933 calls each |
+| Original `vphone600`, 5 s | On | 0 / 0 / 0 on both CPUs | 0 | Mounted root at 615 ms, reached `launchd` at 643 ms |
+
+```text
+panic: Unexpected cluster type 0 @processor.c:2022
+Kernel panicked very early before serial init, spinning forever...
+```
+
+All six J226 runs with the experiment enabled logged `tco=6 set=3 vectors=590 arithmetic=0` and 118 early console characters. The 12-second mixed run produced its first output at 351 ms. No second CPU came online and no root mount or `launchd` was observed. All eight VMM processes exited with status zero. **The boot demonstrates progress through AMX identification only.** Evidence for instruction execution comes from the separate computation above.
+
+#### Why CPU topology is the next question
+
+I located the diagnostic string at decompressed mixed file offset `0x4ced9` and used `ARM64Disassembler` to find its `ADRP` and `ADD` reference at `0x29734d0`. The block at `0x29734bc` supplies line 2022 and the unexpected value. Its predecessor at `0x2973368` loads a cluster type and accepts only 1 or 2. The original J226 kernel has the same comparison at `0x28d7368`.
+
+| 23E5207q DeviceTree | CPU nodes | `cluster-type` | `cluster-id` | `reg` |
+| --- | --- | --- | --- | --- |
+| `vphone600ap` | 32 × `ARM,v8`, [trimmed to two](../../VPhoneHypervisor/vphone_hv_boot.c#L1871) | Absent | Absent | 0 and 1 retained |
+| `j226cap` | 6 × `apple,sawtooth` | E | 0 | 0–5 |
+| `j226cap` | 4 × `apple,everest` | P | 1 | `0x100`–`0x103` |
+
+The [public XNU enumeration](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm/machine_routines.h#L259-L263) assigns 0 to SMP, 1 to E and 2 to P. Its [topology parser](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/machine_routines.c#L1207-L1214) defaults to SMP, and its [processor code](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/kern/processor.c#L1919-L1935) handles that case. The shipping J226 comparison rejects it. The missing properties are a plausible source of the zero. The experiment left the tree unchanged, so causality remains unconfirmed.
+
 ### Platform questions beyond the first failures
 
 I ran the [VMM's firmware readers](../../VPhoneHypervisor/vphone_hv_fw.c#L61-L180) on the original release images. Both `j226c` kernelcaches and both T8142 SPTMs parsed with nonzero entry points. Both physical DeviceTrees parsed too. The obstacle is what those images expect the machine to provide.
@@ -426,9 +528,9 @@ I ran the [VMM's firmware readers](../../VPhoneHypervisor/vphone_hv_fw.c#L61-L18
 | Serial and PCIe | `arm,pl011`, `pcie,vmapple1` | `uart-1,samsung`, `apciec,t8142` |
 | SEP and Exclave I/O | `iop-sep,vpiop`, no AOP Exclave mailbox | `iop-sep,ascwrap-v6`, SEP DART and `aop-exclave-mailbox` |
 
-1. **SPTM runs first.** The [loader](../../VPhoneHypervisor/vphone_hv_boot.c#L1864-L1915) starts the monitor with virtual chip/board IDs `0xFE01/0x90` and empty CL4 ranges. The physical manifest specifies `0x8142/0x04`. The two release identities share a TXM path within each build, but select distinct SPTM and SEP firmware. A kext cannot supply the monitor's earlier handoff. There is no evidence yet that the T8142 SPTM can initialize on the [virtual memory map](../../VPhoneHypervisor/vphone_hv.h#L12-L55).
+1. **SPTM runs first.** The [loader](../../VPhoneHypervisor/vphone_hv_boot.c#L1872-L1923) starts the monitor with virtual chip/board IDs `0xFE01/0x90` and empty CL4 ranges. The physical manifest specifies `0x8142/0x04`. The two release identities share a TXM path within each build, but select distinct SPTM and SEP firmware. A kext cannot supply the monitor's earlier handoff. There is no evidence yet that the T8142 SPTM can initialize on the [virtual memory map](../../VPhoneHypervisor/vphone_hv.h#L12-L55).
 2. **Interrupt setup also lives in XNU.** In [Apple's platform code](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/pexpert/arm/pe_fiq.c#L15-L177), `HAS_GIC_V3` selects the GIC initialization called by [`PE_init_cpu`](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/pexpert/arm/hwtrace/hwtrace.c#L482-L491). The virtual release kernels contain `/arm-io/gic` and `find_gicr_pe_base` in XNU's own `__TEXT,__cstring`. Both T8142 kernels lack these strings. This is evidence of a build-time difference. Adding `AppleARMGIC` leaves that code unchanged.
-3. **Drivers must attach to devices.** The donor's IOKit personalities match the virtual root, bus, GIC and SEP names above. Keeping the physical tree leaves those matches unsatisfied. Keeping the virtual tree loses the physical Exclave I/O descriptions. The VMM [creates a GIC](../../VPhoneHypervisor/vphone_hv_main.c#L659-L664) and lacks a T8142 AIC model. Renaming nodes cannot provide the missing interrupt, mailbox or DMA behavior.
+3. **Drivers must attach to devices.** The donor's IOKit personalities match the virtual root, bus, GIC and SEP names above. Keeping the physical tree leaves those matches unsatisfied. Keeping the virtual tree loses the physical Exclave I/O descriptions. The VMM [creates a GIC](../../VPhoneHypervisor/vphone_hv_main.c#L680-L685) and lacks a T8142 AIC model. Renaming nodes cannot provide the missing interrupt, mailbox or DMA behavior.
 
 ## Reproduce the survey
 
@@ -552,9 +654,42 @@ export VPHONE_HV_EXPERIMENTAL_CSSC=1
 
 With `-v`, look for `[CPU0 CSSC] first` and `[CPU0 CSSC] emulated=45` in the mixed log. The stock virtual control should reach `launchd` without a CSSC line. Check `bench.json` and the UART output in both runs. The diagnostic vector-entry stop is separate from this build. Unset the variable after testing.
 
+### Reproduce the MTE retry
+
+Use the [direct boot commands](#reproduce-the-direct-boot-comparison) with the mixed IM4P, `vresearch1` monitor and `vphone600ap` tree. Before launching, run the tests from the repository root and enable both experiments in the same shell.
+
+```zsh
+set -euo pipefail
+export DEVELOPER_DIR="$(xcode-select -p)"
+make -C VPhoneHypervisor OUT="$(mktemp -d)" test-mte test-cssc test-code-copies
+export VPHONE_HV_EXPERIMENTAL_CSSC=1
+export VPHONE_HV_EXPERIMENTAL_MTE=1
+```
+
+Check the startup message for `guest MTE=0`, the panic text and the verbose counts `emulated=54` and `tco=2 set=1 vectors=9 arithmetic=0`. Repeat with one variable unset at a time. The additional trace of register values came from the diagnostic build. Unset both variables when finished.
+
+The experiment excludes disk boots, DFU and snapshot restore. [Snapshot saving](../../VPhoneHypervisor/vphone_hv_vcpu.c#L861-L869) is unavailable during the experiment because the snapshot format lacks the extra state. The main comparison used `--no-aot-cache`. A separate five-run check with caching enabled verified the [translation cache key](../../VPhoneHypervisor/vphone_hv_boot.c#L1242-L1251). The first boot in each mode missed, the second hit, and switching back to MTE on hit again. Each mode reproduced its own stopping point.
+
+### Reproduce the AMX retry
+
+Run the register and arithmetic tests first. The separate `test-amx-hvf` target builds and signs the probe with the public hypervisor entitlement and runs the small VM. The optional `"$out/AMXProbe" --host` control executes Apple AMX instructions directly in the test process. Only use it on a host known to support them. It can fault on other Macs.
+
+```zsh
+set -euo pipefail
+export DEVELOPER_DIR="$(xcode-select -p)"
+out=$(mktemp -d)
+make -C VPhoneHypervisor OUT="$out" test-amx test-mte test-cssc test-code-copies
+make -C VPhoneHypervisor OUT="$out" test-amx-hvf
+export VPHONE_HV_EXPERIMENTAL_CSSC=1
+export VPHONE_HV_EXPERIMENTAL_MTE=1
+unset VPHONE_HV_EXPERIMENTAL_AMX
+```
+
+Run the [direct boot comparison](#reproduce-the-direct-boot-comparison) with the mixed IM4P, `monitor=vresearch1` and `board=vphone600ap`. Check for the AMXIDR panic. Then set `export VPHONE_HV_EXPERIMENTAL_AMX=1` in that shell and repeat in fresh directories for the mixed IM4P and the three controls. Look for `[CPU0 AMX] id_reads=1 ops=0 rejected=0` and the cluster panic in the three J226 logs. Compare `timings_ms` and `hvc` in each `bench.json`. Unset all three variables after testing.
+
 ## Decision for the next phase
 
-**Keep the mixed IM4P experimental.** For the virtual monitor, repeat the original J226 and mixed pair in a guest with verified CSSC and memory-tagging support. Check whether XNU passes the string comparison and produces UART output. Host feature flags alone cannot establish what the guest can execute. Interrupt setup and device attachment remain open. For the T8142 monitor, establish the guest execution level and register behavior it expects before testing the payload. More kernelcache relinks cannot resolve an exception that precedes XNU.
+**Keep the mixed IM4P experimental.** For the virtual monitor, verify how the shipping kernel derives the cluster type from the two virtual CPUs. Compare the DeviceTree, MPIDR affinities and cluster IDs before changing the CPU description. Repeat the same controls and check for secondary CPU startup. Guest AMX context switching, memory-tag enforcement, interrupt setup and driver attachment remain open. For the physical monitor, establish the guest execution level and register behavior it expects before testing the payload.
 
 The final mix meets the [production mixer's identifier check](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KernelCacheMixer.swift#L366-L378). That check cannot detect the changed DriverKit identity fields. The earlier build-root issue remains. Before adopting a recipe, test the matching DriverKit 23.0 bundles against the archived dictionaries and check the short wrappers, getters and destructor against an exact T8142 symbol source if one becomes available.
 

@@ -2,6 +2,23 @@
 
 The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP association fix to the HEV source at build time. It runs on the existing guest firmware.
 
+> **AMX experiment in vphone-hv (2026-12-22).**
+> On direct ramdisk boots, `VPHONE_HV_EXPERIMENTAL_AMX=1` supplies a virtual
+> AMX ID and a subset of EL1 instructions through existing traps. This
+> leaves firmware, presets and translation cache keys unchanged. With CSSC
+> and MTE experiments enabled, J226 reaches a CPU cluster panic after one
+> ID read and zero emulated AMX instructions. A separate guest verifies
+> [FP32 computation in software](Host/secure_exclaves.md#amx-emulation-on-m2-max).
+
+> **MTE instruction experiment in vphone-hv (2026-12-22).**
+> On direct ramdisk boots with no guest MTE, `VPHONE_HV_EXPERIMENTAL_MTE=1`
+> translates kernel TCO accesses in the VMM's executable buffers. This uses
+> the existing hypervisor instruction translator and a separate cache key.
+> It leaves the IM4P and firmware patch presets unchanged. With CSSC also
+> enabled, the 23E5207q J226 controls and mixed collection reach the same
+> early AMX panic. Memory tag checks remain unavailable. See the
+> [boot comparison](Host/secure_exclaves.md#mte-instruction-prototype-on-m2-max).
+
 > **iOS 27 MobileAsset Cryptex1 FourCCs and VirtIO ANE chunking ABI (`kernel-cfw-image4_cryptex1_vma2`, `kernel-cfw-virtio_ane_chunking`, 2026-12-20, issue #1002).**
 > `standard` and `experimental` now include two iOS-27 userland kernel
 > compatibility patches:

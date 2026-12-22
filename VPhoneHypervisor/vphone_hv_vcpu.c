@@ -859,6 +859,14 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
 }
 
 int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap) {
+    if (vphone_hv_g_emulate_amx) {
+        vphone_hv_set_err(err_buf, err_cap, "warm snapshots cannot store experimental AMX state");
+        return -1;
+    }
+    if (vphone_hv_g_emulate_mte) {
+        vphone_hv_set_err(err_buf, err_cap, "warm snapshots cannot store experimental MTE state");
+        return -1;
+    }
     char norm_dir[1024];
     if (vphone_snap_normalize_dir(snap_dir, norm_dir, sizeof(norm_dir)) != 0) {
         vphone_hv_set_err(err_buf, err_cap, "invalid snapshot dir");
@@ -1907,6 +1915,13 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
         hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_FAR_EL1, &far); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_CNTV_CTL_EL0, &vctl);
         if (vphone_hv_t_cpu->cssc_cnt)
             fprintf(stderr, "[CPU%u CSSC] emulated=%llu\n", cpu_id, vphone_hv_t_cpu->cssc_cnt);
+        if (vphone_hv_g_emulate_amx)
+            fprintf(stderr, "[CPU%u AMX] id_reads=%llu ops=%llu rejected=%llu\n", cpu_id,
+                    vphone_hv_t_cpu->amx_id_reads, vphone_hv_t_cpu->amx_ops, vphone_hv_t_cpu->amx_rejected);
+        if (vphone_hv_g_emulate_mte)
+            fprintf(stderr, "[CPU%u MTE] tco=%llu set=%llu vectors=%llu arithmetic=%llu\n", cpu_id,
+                    vphone_hv_t_cpu->tco_cnt, vphone_hv_t_cpu->tco_one_cnt, vphone_hv_t_cpu->mte_vector_cnt,
+                    vphone_hv_t_cpu->mte_reg_cnt);
         fprintf(stderr, "[CPU%u EXIT] pc=0x%llx lr=0x%llx elr=0x%llx cpsr=0x%llx esr=0x%llx far=0x%llx vctl=0x%llx hvc=%llu\n", cpu_id, epc, lr, elr, cpsr, esr, far, vctl, vphone_hv_t_cpu->hvc_cnt);
         if (cpu_id == 0 && vphone_hv_g_ram && vphone_hv_g_ram[0x02000000]) {
             fprintf(stderr, "[ELOG] ");

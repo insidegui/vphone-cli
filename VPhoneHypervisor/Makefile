@@ -19,7 +19,7 @@ BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c \
               vphone_hv_blkio_cache.c vphone_hv_blkio_file.c vphone_hv_blkio_options.c vphone_hv_blktrace.c
 LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c \
               vphone_hv_simple_blk.c vphone_hv_avp_periph.c \
-              vphone_hv_mmu.c vphone_hv_trap.c vphone_hv_vcpu.c vphone_hv_session.c \
+              vphone_hv_mmu.c vphone_hv_trap.c vphone_hv_vcpu.c vphone_hv_session.c vphone_hv_amx.c \
               vphone_hv_cli.c vphone_hv_fw.c vphone_hv_shadow.c vphone_hv_xlat.c vphone_hv_qos.c \
               vphone_hv_pci.c vphone_hv_pci_vq.c vphone_hv_pci_snap.c \
               vphone_hv_pci_blk.c vphone_hv_pci_balloon.c \
@@ -37,7 +37,7 @@ LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
 MAIN_SRC   := vphone_hv_standalone_main.c
 MAIN_OBJ   := $(OUT)/vphone_hv_standalone_main.o
 HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_mmio_internal.h vphone_hv_periph.h vphone_hv_snap.h \
-              vphone_hv_xlat.h vphone_hv_qos.h \
+              vphone_hv_xlat.h vphone_hv_qos.h vphone_hv_amx.h \
               vphone_hv_pci_internal.h vphone_hv_pci_fs_internal.h vphone_hv_sep_internal.h \
               vphone_hv_gpu_internal.h vphone_hv_ui.h \
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
@@ -154,13 +154,37 @@ test-code-copies:
 		Tests/CodeCopyTests.c vphone_hv_shadow.c vphone_hv_xlat.c -o $(OUT)/CodeCopyTests
 	@$(OUT)/CodeCopyTests
 
-.PHONY: test-cssc
-test-cssc: $(LIB)
+.PHONY: test-cssc test-mte test-amx test-amx-hvf test-boot-traps
+test-cssc: test-boot-traps
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -std=c11 $(ARCHFLAGS) \
 		Tests/CSSCTests.c Tests/CSSCInstructions.s vphone_hv_xlat.c -o $(OUT)/CSSCTests
 	@$(OUT)/CSSCTests
-	$(CC) $(CFLAGS) Tests/CSSCTrapTests.c Tests/CSSCInstructions.s $(LIB) $(LDFLAGS) -o $(OUT)/CSSCTrapTests
+
+test-mte: test-boot-traps
+	$(CC) -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -std=c11 $(ARCHFLAGS) \
+		Tests/MTETests.c Tests/MTEInstructions.s vphone_hv_xlat.c -o $(OUT)/MTETests
+	@$(OUT)/MTETests
+
+test-amx: test-boot-traps
+	$(CC) -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -std=c11 $(ARCHFLAGS) \
+		Tests/AMXTests.c vphone_hv_amx.c -o $(OUT)/AMXTests
+	@$(OUT)/AMXTests
+
+# Separate from the CPU tests because this creates a real HVF guest.
+test-amx-hvf: $(OUT)/AMXProbe
+	@$(OUT)/AMXProbe
+
+$(OUT)/AMXProbe: Tests/AMXProbe.swift Tests/AMXInstructions.s Tests/AMXProbe.h $(LIB) entitlements.plist
+	$(CC) $(ARCHFLAGS) -c Tests/AMXInstructions.s -o $(OUT)/AMXInstructions.o
+	xcrun swiftc -swift-version 6 -target arm64-apple-macosx15.2 -I. -import-objc-header Tests/AMXProbe.h \
+		Tests/AMXProbe.swift $(OUT)/AMXInstructions.o $(LIB) $(filter-out $(ARCHFLAGS),$(LDFLAGS)) -o $@
+ifeq ($(CODESIGN),1)
+	codesign -s - --entitlements entitlements.plist -f $@
+endif
+
+test-boot-traps: $(LIB)
+	$(CC) $(CFLAGS) Tests/CSSCTrapTests.c Tests/CSSCInstructions.s Tests/MTEInstructions.s $(LIB) $(LDFLAGS) -o $(OUT)/CSSCTrapTests
 	@$(OUT)/CSSCTrapTests
 
 test-nvram-bank: $(LIB)
@@ -185,10 +209,10 @@ test-usb:
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
-	  $(OUT)/CSSCTests $(OUT)/CSSCTrapTests \
+	  $(OUT)/CSSCTests $(OUT)/CSSCTrapTests $(OUT)/MTETests $(OUT)/AMXTests $(OUT)/AMXProbe $(OUT)/AMXInstructions.o \
 	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/UsbTransportTests $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
-	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM CSSCTests.dSYM)
+	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM CSSCTests.dSYM MTETests.dSYM AMXTests.dSYM)
 
 test-snapshot: $(OUT)/libvphone_hv.a Tests/SnapshotTests.c
 	$(CC) $(CFLAGS) Tests/SnapshotTests.c $(OUT)/libvphone_hv.a $(LDFLAGS) -o $(OUT)/snapshot_tests

@@ -45,6 +45,8 @@ bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_
  * SCXTNUM_EL1 holds SPRR_PERM_EL1 when AMAIR_EL1 is unavailable (M6), or guest TTBR0_EL1 otherwise. */
 bool vphone_hv_g_has_scxtnum0 = false;
 bool vphone_hv_g_has_scxtnum1 = false;
+bool vphone_hv_g_emulate_mte = false;
+bool vphone_hv_g_emulate_amx = false;
 bool vphone_hv_g_has_host_tlbi = false;
 bool vphone_hv_g_host_tlbi_all = false;
 bool vphone_hv_g_hw_regs_probed = false;
@@ -202,6 +204,8 @@ static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
 }
 
 void vphone_hv_reset_globals(void) {
+    vphone_hv_g_emulate_mte = false;
+    vphone_hv_g_emulate_amx = false;
     vphone_hv_g_fw_dir = "fw";
     vphone_hv_g_disk_path = "virtio_apfs_root.img";
     vphone_hv_g_cmdline = NULL;
@@ -651,6 +655,21 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         hv_vcpu_config_t vcfg = hv_vcpu_config_create();
         uint64_t pfr0 = 0, dfr0 = 0;
         if (vcfg) {
+            const char *amx = getenv("VPHONE_HV_EXPERIMENTAL_AMX");
+            vphone_hv_g_emulate_amx = amx && !strcmp(amx, "1") && !vphone_hv_g_dfu_mode &&
+                                      !vphone_hv_g_snap_restoring && !vphone_hv_g_boot_disk;
+            if (vphone_hv_g_emulate_amx)
+                fprintf(stderr, "[VMM] Experimental AMX v1 subset, software only\n");
+            const char *mte = getenv("VPHONE_HV_EXPERIMENTAL_MTE");
+            if (mte && !strcmp(mte, "1") && !vphone_hv_g_dfu_mode && !vphone_hv_g_snap_restoring &&
+                !vphone_hv_g_boot_disk) {
+                uint64_t pfr1 = 0;
+                if (hv_vcpu_config_get_feature_reg(vcfg, HV_FEATURE_REG_ID_AA64PFR1_EL1, &pfr1) == HV_SUCCESS &&
+                    ((pfr1 >> 8) & 15U) == 0) {
+                    vphone_hv_g_emulate_mte = true;
+                    fprintf(stderr, "[VMM] MTE instruction experiment (guest MTE=0, no memory tag checks)\n");
+                }
+            }
             if (hv_vcpu_config_get_feature_reg(vcfg, HV_FEATURE_REG_ID_AA64PFR0_EL1, &pfr0) == HV_SUCCESS)
                 vphone_hv_g_has_csv2_2 = (((pfr0 >> 56) & 0xfU) >= 2U);
             if (hv_vcpu_config_get_feature_reg(vcfg, HV_FEATURE_REG_ID_AA64DFR0_EL1, &dfr0) == HV_SUCCESS)

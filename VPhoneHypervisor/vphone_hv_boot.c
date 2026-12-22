@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #define __STDC_WANT_LIB_EXT1__ 1
 #include "vphone_hv_main_internal.h"
+#include "vphone_hv_xlat.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
@@ -386,7 +387,7 @@ bool vphone_hv_boot_handle_ro_write_fault(uint64_t ipa) {
 
 /* ==================== GXF / SPTM / Kernel Binary Rewriting ==================== */
 
-static void rewrite_gxf_insns(uint8_t *buf, size_t len, uint32_t flags) {
+static void rewrite_gxf_insns(uint8_t *buf, size_t len, uint32_t flags, bool translate_tco) {
     static const struct { uint32_t flag, mask, match, hvc_base; } tbl[] = {
         {RW_TTBR0,0xffffffe0U,0xd5382000U,0x4500U},{RW_TTBR0,0xffffffe0U,0xd5182000U,0x4520U},{RW_TTBR0,0xffffffe0U,0xd5181000U,0x4540U},{RW_EXC | RW_TTBR0,0xffffffe0U,0xd5381000U,0x4560U},
         {RW_VBAR, 0xffffffe0U,0xd538c000U,0x47a0U},{RW_VBAR, 0xffffffe0U,0xd518c000U,0x47c0U},{RW_EXC,  0xffffffe0U,0xd5384000U,0x4600U},
@@ -445,8 +446,13 @@ static void rewrite_gxf_insns(uint8_t *buf, size_t len, uint32_t flags) {
             nw = 0xd538d0e0U | (w & 0x1fU); /* MRS TTBR0_EL1 -> SCXTNUM_EL1 */
         } else if ((flags & RW_TTBR0) && vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && (w & 0xffffffe0U) == 0xd518d0e0U) {
             nw = 0xd503201fU; /* MSR SCXTNUM_EL1 -> NOP */
-        } else for (size_t i = 0; i < sizeof(tbl) / sizeof(tbl[0]); i++) {
-            if ((flags & tbl[i].flag) && (w & tbl[i].mask) == tbl[i].match) { nw = 0xd4000002U | ((tbl[i].hvc_base + (w & 0x1fU)) << 5); break; }
+        } else {
+            uint32_t imm = translate_tco ? vphone_xlat_tco_hvc(w) : 0;
+            for (size_t i = 0; !imm && i < sizeof(tbl) / sizeof(tbl[0]); i++) {
+                if ((flags & tbl[i].flag) && (w & tbl[i].mask) == tbl[i].match)
+                    imm = tbl[i].hvc_base + (w & 0x1fU);
+            }
+            if (imm) nw = 0xd4000002U | (imm << 5);
         }
         if (nw) memcpy(buf + p, &nw, 4);
     }
@@ -763,7 +769,8 @@ static void patch_images_in_buffers(
 
     for (size_t i = 0; i < 5; i++) {
         if (rwt[i].buf && rwt[i].sz > 0ULL) {
-            rewrite_gxf_insns(rwt[i].buf, (size_t)rwt[i].sz, rwt[i].fl);
+            bool tco = vphone_hv_g_emulate_mte && (rwt[i].buf == krx || rwt[i].buf == kbx);
+            rewrite_gxf_insns(rwt[i].buf, (size_t)rwt[i].sz, rwt[i].fl, tco);
         }
     }
 
@@ -1240,7 +1247,8 @@ static uint32_t aot_current_hw_mask(void) {
            (vphone_hv_g_has_mdccint  ? (1U << 4) : 0U) |
            (vphone_hv_g_has_scxtnum0 ? (1U << 5) : 0U) |
            (vphone_hv_g_has_scxtnum1 ? (1U << 6) : 0U) |
-           (fast_nopac_enabled()     ? (1U << 7) : 0U);
+           (fast_nopac_enabled()     ? (1U << 7) : 0U) |
+           (vphone_hv_g_emulate_mte  ? (1U << 8) : 0U);
 }
 
 static bool resolve_fw_candidate(const char *const *names, char *out_path, size_t cap) {

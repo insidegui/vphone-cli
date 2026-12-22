@@ -3,6 +3,45 @@
 
 #include <string.h>
 
+static uint64_t sign_extend_address(uint64_t address) {
+    const uint64_t sign = UINT64_C(1) << 55;
+    return ((address & ((sign << 1) - 1)) ^ sign) - sign;
+}
+
+bool vphone_xlat_emulate_mte(uint32_t insn, uint64_t rn, uint64_t rm, uint64_t sp,
+                            uint64_t *pstate, uint64_t *result, bool *write_sp) {
+    const uint64_t tag_mask = UINT64_C(15) << 56;
+    const uint32_t op = insn & 0xffe0fc00U;
+    if (((insn >> 5) & 31U) == 31U) rn = sp;
+
+    // With allocation tag access disabled the Arm Choose*OrZero helpers
+    // select tag zero. The rest of the top byte remains part of the result.
+    if ((insn & 0xbfc0c000U) == 0x91800000U || op == 0x9ac01000U) {
+        if (op != 0x9ac01000U) { // ADDG / SUBG, immediate in 16-byte granules
+            uint64_t offset = ((insn >> 16) & 63U) * 16U;
+            rn = (insn & (1U << 30)) ? rn - offset : rn + offset;
+        }
+        *result = rn & ~tag_mask; // IRG has no address offset
+        *write_sp = (insn & 31U) == 31U;
+    } else if (op == 0x9ac01400U) { // GMI
+        *result = rm | (UINT64_C(1) << ((rn >> 56) & 15U));
+        *write_sp = false;
+    } else if (op == 0x9ac00000U || op == 0xbac00000U) { // SUBP / SUBPS
+        uint64_t a = sign_extend_address(rn);
+        uint64_t b = sign_extend_address(((insn >> 16) & 31U) == 31U ? sp : rm);
+        *result = a - b;
+        *write_sp = false;
+        if (op == 0xbac00000U) {
+            // Two sign-extended 56-bit operands cannot overflow signed 64 bits.
+            uint64_t nzcv = ((*result >> 63) << 3) | ((*result == 0) << 2) | ((a >= b) << 1);
+            *pstate = (*pstate & ~(UINT64_C(15) << 28)) | (nzcv << 28);
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
 bool vphone_xlat_emulate_cssc(uint32_t insn, uint64_t rn, uint64_t rm, uint64_t *result) {
     const unsigned width = (insn >> 31) ? 64 : 32;
     const uint64_t mask = width == 64 ? UINT64_MAX : UINT32_MAX;

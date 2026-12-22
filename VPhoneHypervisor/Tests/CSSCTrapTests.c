@@ -1,13 +1,15 @@
 #define _DARWIN_C_SOURCE
 #include "../vphone_hv_main_internal.h"
+#include "../vphone_hv_xlat.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
 
 extern const uint32_t cssc_register[2][7], cssc_other[7], cssc_zero[2];
+extern const uint32_t mte_tco[6], mte_register[10], mte_other[10];
 static vphone_hv_ap_cpu_t cpu;
 static vphone_hv_vmm_ctx_t ctx;
-static uint64_t gprs[31], pc, cpsr, spsr, esr, elr, vbar;
+static uint64_t gprs[31], pc, cpsr, spsr, esr, elr, vbar, sp0, sp1;
 static unsigned writes;
 
 // The test executable supplies the register file. With SCTLR.M clear, the
@@ -35,13 +37,95 @@ hv_return_t hv_vcpu_get_sys_reg(hv_vcpu_t vcpu, hv_sys_reg_t reg, uint64_t *valu
     case HV_SYS_REG_SPSR_EL1: *value = spsr; break;
     case HV_SYS_REG_ESR_EL1: *value = esr; break;
     case HV_SYS_REG_ELR_EL1: *value = elr; break;
+    case HV_SYS_REG_SP_EL0: *value = sp0; break;
+    case HV_SYS_REG_SP_EL1: *value = sp1; break;
     default: return HV_ERROR;
     }
     return HV_SUCCESS;
 }
 
+hv_return_t hv_vcpu_set_sys_reg(hv_vcpu_t vcpu, hv_sys_reg_t reg, uint64_t value) {
+    assert(vcpu == cpu.vcpu);
+    if (reg == HV_SYS_REG_SP_EL0) sp0 = value;
+    else if (reg == HV_SYS_REG_SP_EL1) sp1 = value;
+    else return HV_ERROR;
+    return HV_SUCCESS;
+}
+
 static bool trap(uint32_t slot) {
     return vphone_hv_handle_hvc(&ctx, cpu.vcpu, 0x47e0U + slot, vbar + slot * 128 + 4);
+}
+
+static bool tco(unsigned i, uint64_t next_pc) {
+    return vphone_hv_handle_hvc(&ctx, cpu.vcpu, vphone_xlat_tco_hvc(mte_tco[i]), next_pc);
+}
+
+static void test_mte_vectors(uint32_t *word) {
+    // TCO is per-vCPU. A direct HVC already points at the next instruction.
+    uint64_t previous = pc;
+    assert(!tco(1, pc));
+    vphone_hv_g_emulate_mte = true;
+    cpu.gxf.guarded = 1;
+    assert(!tco(1, pc));
+    cpu.gxf.guarded = 0;
+    assert(tco(1, pc) && cpu.tco);
+    assert(tco(2, pc) && gprs[9] == (1U << 25));
+    gprs[10] = ~(1ULL << 25);
+    assert(tco(3, pc) && !cpu.tco);
+    assert(tco(1, pc) && tco(4, pc) && !cpu.tco);
+    assert(tco(5, pc) && pc == previous);
+
+    // A handled exception resumes the interrupted code with TCO intact.
+    assert(tco(1, pc));
+    *word = cssc_register[1][6];
+    spsr = 0xa00003c4;
+    gprs[8] = 3;
+    gprs[11] = 1;
+    assert(tco(0, vbar + 4) && cpu.tco && gprs[8] == 1 && cpu.cssc_cnt == 5);
+    unsetenv("VPHONE_HV_EXPERIMENTAL_CSSC");
+    *word = mte_register[6];
+    sp0 = 32;
+    sp1 = 64;
+    assert(tco(0, vbar + 4) && sp0 == 64 && sp1 == 64);
+    spsr |= 1;
+    assert(tco(0, vbar + 0x204) && sp0 == 64 && sp1 == 96);
+    assert(cpu.mte_reg_cnt == 2 && cpu.tco && pc == elr + 4);
+
+    // An unsupported tag store must continue in the original vector.
+    unsigned before = writes;
+    *word = mte_other[8];
+    assert(tco(0, vbar + 0x204) && !cpu.tco && writes == before);
+    assert(cpu.mte_reg_cnt == 2 && cpu.mte_vector_cnt == 4);
+}
+
+static void test_amx_vectors(uint32_t *word) {
+    // AMXIDR is read-only in the opt-in, unguarded profile only.
+    vphone_hv_handle_s3_access(&cpu.gxf, 1, 4, 3, 6, 15, 2, 7, pc);
+    assert(!gprs[4] && !cpu.amx_id_reads);
+    *word = 0x00201220; // AMX_SET
+    esr = 0xfe000003;
+    spsr = 0x3c5;
+    assert(!trap(4));
+    vphone_hv_g_emulate_amx = true;
+    cpu.gxf.guarded = 1;
+    vphone_hv_handle_s3_access(&cpu.gxf, 1, 4, 3, 6, 15, 2, 7, pc);
+    assert(!gprs[4] && !cpu.amx_id_reads);
+    cpu.gxf.guarded = 0;
+    gprs[4] = 0x80;
+    vphone_hv_handle_s3_access(&cpu.gxf, 0, 4, 3, 6, 15, 2, 7, pc);
+    vphone_hv_handle_s3_access(&cpu.gxf, 1, 4, 3, 6, 15, 2, 7, pc);
+    assert(gprs[4] == 1 && cpu.amx_id_reads == 1 && !cpu.gxf.s3_shadow[6][2][7]);
+
+    unsigned before = writes;
+    assert(!trap(8) && !trap(0));
+    esr--;
+    assert(!trap(4) && writes == before && !cpu.amx.active);
+    esr++;
+    assert(trap(4) && cpu.amx.active && pc == elr + 4 && cpsr == spsr);
+    *word = cssc_register[1][6];
+    assert(!trap(4) && cpu.amx_rejected == 1 && writes == before + 2);
+    *word = 0x00201221; // AMX_CLR via XNU's TCO vector
+    assert(tco(0, vbar + 0x204) && !cpu.amx.active && cpu.amx_ops == 2);
 }
 
 int main(void) {
@@ -85,5 +169,7 @@ int main(void) {
     assert(trap(4) && gprs[0] == 0 && writes == 9);
     word = cssc_zero[1];
     assert(trap(4) && writes == 11 && cpu.cssc_cnt == 4);
-    puts("CSSC exception and register tests passed");
+    test_mte_vectors(&word);
+    test_amx_vectors(&word);
+    puts("CSSC, MTE and AMX exception and register tests passed");
 }

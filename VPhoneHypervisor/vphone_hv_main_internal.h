@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vphone_hv.h"
+#include "vphone_hv_amx.h"
 #include "vphone_hv_avp_accel.h"
 #include "vphone_hv_embed.h"
 #include "vphone_hv_gdb.h"
@@ -60,7 +61,10 @@ typedef struct {
     bool hw_dbgwvr2_valid;
     uint64_t last_root_epoch, last_nested_full_seq, last_va_seq, last_root_va_seq, last_shared_va_seq, last_sprr0, last_sprr1, sprr_gen, tlbi_stub_tt1, hvc_cnt, mmio_cnt, genter_cnt, gexit_cnt, eret_cnt, vbar_cnt, ttbr0_wr_cnt, ttbr0_rd_cnt;
     uint64_t sctlr_wr_cnt, sctlr_rd_cnt, exc_reg_cnt, pan_cnt, txm_svc_cnt, uart_putc_cnt, tlbi_stub_cnt, el0_ec0_cnt, nopac_cnt, s3_hvc_cnt, el0_x1_cnt, el0_gfni_cnt;
-    uint64_t cssc_cnt;
+    uint64_t cssc_cnt, tco_cnt, tco_one_cnt, mte_vector_cnt, mte_reg_cnt;
+    bool tco;
+    vphone_amx_t amx;
+    uint64_t amx_id_reads, amx_ops, amx_rejected;
     uint64_t s3_desc_hits[MAX_S3_DESCS];
     vphone_gdb_vcpu_regs_t gdb_regs;
     bool gdb_regs_dirty, stepping;
@@ -108,6 +112,8 @@ extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;
 extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
 extern bool vphone_hv_g_has_scxtnum0;
 extern bool vphone_hv_g_has_scxtnum1;
+extern bool vphone_hv_g_emulate_mte;
+extern bool vphone_hv_g_emulate_amx;
 extern bool vphone_hv_g_has_host_tlbi;
 extern bool vphone_hv_g_host_tlbi_all;
 extern bool vphone_hv_g_hw_regs_probed;

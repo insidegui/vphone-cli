@@ -511,6 +511,14 @@ void vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, uint3
         if (vphone_hv_g_verbose) printf("[CPU%u S3 UNHANDLED] %c S%u_%u_c%u_c%u_%u PC=0x%llx\n", vphone_hv_t_cpu->cpu_id, is_r?'R':'W', op0, op1, crn, crm, op2, pc);
         return;
     }
+    if (vphone_hv_g_emulate_amx && !gxf->guarded && op1 == 6 && crm == 2 && op2 == 7) {
+        // AMXIDR_EL1 is read-only. Bit zero selects the earliest XNU profile.
+        if (is_r) {
+            vphone_hv_t_cpu->amx_id_reads++;
+            vphone_hv_set_gpr(rt, 1);
+        }
+        return;
+    }
     if (is_r) {
         uint64_t v = (op1 == 6 && crm == 8 && op2 == 0) ? (gxf->guarded ? 1ULL : 0ULL) :
                      (op1 == 6 && crm == 12 && op2 == 4) ? 0xdeadbeef0001ULL :
@@ -705,36 +713,106 @@ static void el0_ec0_resume_ml_sign(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vc
     vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, vctx->hooks.ml_sign_state_va + slide);
 }
 
-// Early XNU can still be using the hooked monitor vectors. At the first
-// instruction of a synchronous vector the interrupted GPRs are intact.
-static bool emulate_boot_cssc(hv_vcpu_t vcpu, uint32_t slot, uint64_t pc) {
-    if (slot != 0 && slot != 4) return false;
+// Both the early monitor hook and XNU's vector-entry TCO trap run before
+// any interrupted GPR has changed. A non-match must leave XNU in control.
+enum boot_insn_status { BOOT_UNHANDLED, BOOT_EMULATED, BOOT_ERROR };
+
+static enum boot_insn_status emulate_boot_amx(hv_vcpu_t vcpu, uint32_t insn, uint64_t elr, uint64_t spsr) {
+    vphone_hv_ap_cpu_t *cpu = vphone_hv_t_cpu;
+    uint64_t sctlr;
+    if (hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sctlr) != HV_SUCCESS) return BOOT_ERROR;
+    // A raw page-table walk does not check permissions. Only offer the
+    // physical memory above the firmware reservation while stage 1 is off.
+    uint64_t base = 0, size = 0;
+    uint8_t *ram = NULL;
+    if (!(sctlr & 1U) && vphone_hv_g_active_vctx) {
+        base = vphone_hv_g_active_vctx->top_of_k;
+        ram = vphone_hv_gpa_to_host(base, 1);
+        if (ram) size = vphone_hv_g_dram_size - (base - vphone_hv_g_dram_base);
+    }
+    if (!vphone_amx_exec(&cpu->amx, insn, vphone_hv_get_gpr(insn & 31U), ram, base, size)) {
+        cpu->amx_rejected++;
+        if (vphone_hv_g_verbose && cpu->amx_rejected == 1)
+            fprintf(stderr, "[CPU%u AMX] unsupported elr=0x%llx insn=0x%08x\n", cpu->cpu_id, elr, insn);
+        return BOOT_UNHANDLED;
+    }
+    if (hv_vcpu_set_reg(vcpu, HV_REG_CPSR, spsr) != HV_SUCCESS ||
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, elr + 4) != HV_SUCCESS) return BOOT_ERROR;
+    cpu->amx_ops++;
+    return BOOT_EMULATED;
+}
+
+static enum boot_insn_status emulate_boot_insn(hv_vcpu_t vcpu, uint32_t slot, uint64_t pc) {
+    if (slot != 0 && slot != 4) return BOOT_UNHANDLED;
     const char *enabled = getenv("VPHONE_HV_EXPERIMENTAL_CSSC");
-    if (!enabled || strcmp(enabled, "1") != 0) return false;
+    bool cssc = enabled && !strcmp(enabled, "1");
+    if (!cssc && !vphone_hv_g_emulate_mte && !vphone_hv_g_emulate_amx) return BOOT_UNHANDLED;
 
     uint64_t esr, vbar, elr, spsr;
-    if (hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ESR_EL1, &esr) != HV_SUCCESS ||
-        esr != (1ULL << 25) || // EC=Unknown, IL=32, ISS=0
-        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, &vbar) != HV_SUCCESS ||
+    if (hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ESR_EL1, &esr) != HV_SUCCESS) return BOOT_ERROR;
+    // The M2 Max reports an Apple-specific syndrome for disabled AMX.
+    bool amx = vphone_hv_g_emulate_amx && esr == 0xfe000003U;
+    if (!amx && esr != (1ULL << 25)) return BOOT_UNHANDLED;
+    if (hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, &vbar) != HV_SUCCESS ||
         !vbar || pc != vbar + slot * 0x80ULL + 4 ||
         hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SPSR_EL1, &spsr) != HV_SUCCESS ||
         (spsr & 0x1fU) != (slot == 0 ? 4U : 5U) || // AArch64 EL1t or EL1h
         hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ELR_EL1, &elr) != HV_SUCCESS ||
-        (elr & 3U) || elr > UINT64_MAX - 4) return false;
+        (elr & 3U) || elr > UINT64_MAX - 4) return BOOT_UNHANDLED;
 
     uint64_t pa = vphone_hv_guest_va_to_pa_raw(vcpu, vphone_hv_t_cpu->gxf.guest_ttbr0_el1, elr);
     uint32_t insn = ram_rd32(pa);
+    if (amx) return emulate_boot_amx(vcpu, insn, elr, spsr);
     uint64_t rn = vphone_hv_get_gpr((insn >> 5) & 31U);
     uint64_t rm = vphone_hv_get_gpr((insn >> 16) & 31U);
     uint64_t result;
-    if (!vphone_xlat_emulate_cssc(insn, rn, rm, &result)) return false;
-
-    vphone_hv_set_gpr(insn & 31U, result);
+    bool write_sp = false;
+    hv_sys_reg_t sp_reg = slot == 0 ? HV_SYS_REG_SP_EL0 : HV_SYS_REG_SP_EL1;
+    bool is_cssc = cssc && vphone_xlat_emulate_cssc(insn, rn, rm, &result);
+    if (!is_cssc) {
+        if (!vphone_hv_g_emulate_mte) return BOOT_UNHANDLED;
+        uint64_t sp;
+        if (hv_vcpu_get_sys_reg(vcpu, sp_reg, &sp) != HV_SUCCESS) return BOOT_ERROR;
+        if (!vphone_xlat_emulate_mte(insn, rn, rm, sp, &spsr, &result, &write_sp)) return BOOT_UNHANDLED;
+    }
+    if (write_sp) {
+        if (hv_vcpu_set_sys_reg(vcpu, sp_reg, result) != HV_SUCCESS) return BOOT_ERROR;
+    } else {
+        vphone_hv_set_gpr(insn & 31U, result);
+    }
     if (hv_vcpu_set_reg(vcpu, HV_REG_CPSR, spsr) != HV_SUCCESS ||
-        hv_vcpu_set_reg(vcpu, HV_REG_PC, elr + 4) != HV_SUCCESS) return false;
-    vphone_hv_t_cpu->cssc_cnt++;
-    if (vphone_hv_g_verbose && vphone_hv_t_cpu->cssc_cnt == 1)
-        fprintf(stderr, "[CPU%u CSSC] first elr=0x%llx insn=0x%08x\n", vphone_hv_t_cpu->cpu_id, elr, insn);
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, elr + 4) != HV_SUCCESS) return BOOT_ERROR;
+    uint64_t *count = is_cssc ? &vphone_hv_t_cpu->cssc_cnt : &vphone_hv_t_cpu->mte_reg_cnt;
+    (*count)++;
+    if (vphone_hv_g_verbose && *count == 1)
+        fprintf(stderr, "[CPU%u %s] first elr=0x%llx insn=0x%08x\n",
+                vphone_hv_t_cpu->cpu_id, is_cssc ? "CSSC" : "MTE", elr, insn);
+    return BOOT_EMULATED;
+}
+
+static bool emulate_tco(hv_vcpu_t vcpu, uint32_t imm, uint64_t pc) {
+    vphone_hv_ap_cpu_t *cpu = vphone_hv_t_cpu;
+    if (!vphone_hv_g_emulate_mte || cpu->gxf.guarded) return false;
+    if (imm == VP_TCO_CLEAR) {
+        // A synchronous exception can reach XNU's own vectors after startup.
+        // If emulated, resume before executing the vector's first instruction.
+        uint64_t vbar = 0;
+        if (hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, &vbar) != HV_SUCCESS) return false;
+        if (vbar && (pc == vbar + 4 || pc == vbar + 0x204)) {
+            cpu->mte_vector_cnt++;
+            enum boot_insn_status status = emulate_boot_insn(vcpu, pc == vbar + 4 ? 0 : 4, pc);
+            if (status != BOOT_UNHANDLED) return status == BOOT_EMULATED;
+        }
+    }
+    if (imm < VP_TCO_WRITE) {
+        vphone_hv_set_gpr(imm & 31U, (uint64_t)cpu->tco << 25);
+    } else {
+        cpu->tco = imm < VP_TCO_CLEAR ? ((vphone_hv_get_gpr(imm & 31U) >> 25) & 1U) : imm == VP_TCO_SET;
+        if (cpu->tco) cpu->tco_one_cnt++;
+    }
+    cpu->tco_cnt++;
+    if (vphone_hv_g_verbose && cpu->tco_cnt == 1)
+        fprintf(stderr, "[CPU%u MTE] first TCO pc=0x%llx tco=%u\n", cpu->cpu_id, pc - 4, cpu->tco);
     return true;
 }
 
@@ -1254,7 +1332,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         if (imm == 0x4720U) { uint64_t cp = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp); if (cp & (1ULL << 22)) hv_vcpu_set_reg(vcpu, HV_REG_CPSR, cp & ~(1ULL << 22)); }
     } else if (imm >= 0x47e0U && imm < 0x47f0U) {
         uint32_t slot = imm - 0x47e0U;
-        if (!gxf->guarded) return emulate_boot_cssc(vcpu, slot, pc);
+        if (!gxf->guarded) return emulate_boot_insn(vcpu, slot, pc) == BOOT_EMULATED;
         static const hv_sys_reg_t cr[4] = {HV_SYS_REG_ELR_EL1, HV_SYS_REG_SPSR_EL1, HV_SYS_REG_ESR_EL1, HV_SYS_REG_FAR_EL1};
         static const uint8_t si[4] = {2, 3, 4, 5}, gi[4] = {6, 3, 5, 7};
         uint64_t cv[4] = {0};
@@ -1270,6 +1348,8 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         set_spsr_gl1(vcpu, gxf, cv[1]);
         set_esr_gl1(vcpu, gxf, cv[2]);
         vphone_hv_t_cpu->vbar_cnt++; return emulate_vbar_slot(gxf, slot);
+    } else if (imm >= VP_TCO_READ && imm <= VP_TCO_SET) {
+        return emulate_tco(vcpu, imm, pc);
     } else if (imm == 0x5058U) {
         vphone_hv_t_cpu->el0_ec0_cnt++;
         uint64_t hook_base = vctx->el0_ec0_hvc_va ? vctx->el0_ec0_hvc_va : vctx->hooks.el0_ec0_hook_va;
