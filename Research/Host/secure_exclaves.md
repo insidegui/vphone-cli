@@ -1,12 +1,12 @@
 # Secure Exclaves on vPhone
 
-2026-12-22 · vPhone [`e7eda1b3`](https://github.com/Lakr233/vphone-cli/commit/e7eda1b315acc161b54b7574beb1c383f35224c4) · Firmware compatibility, step 1
+2026-12-22 · vPhone baseline [`e7eda1b3`](https://github.com/Lakr233/vphone-cli/commit/e7eda1b315acc161b54b7574beb1c383f35224c4) · SPTM survey `e40312a1` · Firmware compatibility, step 1
 
-**Neither tested cloudOS release supplies a working Secure Exclaves configuration for vPhone.** Both IPSWs contain ExclaveCore and exclaveOS for the physical `j226cap` board. None of the six virtual board identities selects those components. Their XNU builds also lack the Exclave boot-task section present in the hardware builds. The 27.2 mixed kernel retains this limitation.
+**Neither cloudOS 26.4 beta (23E5207q) nor 27.2 (24B115) supplies a working Secure Exclaves configuration for vPhone.** Both IPSWs contain ExclaveCore and exclaveOS for the physical `j226cap` board. None of the six virtual board identities selects those components. Their XNU builds also lack the Exclave boot-task section present in the hardware builds. The 27.2 mixed kernel retains this limitation.
 
 The evidence rules out enabling Exclaves on these builds by supplying a bundle or changing a DeviceTree property alone. Whether the `vresearch1` Secure Page Table Monitor (SPTM) could independently start an appropriate Secure Kernel (SK) remains open. No matching virtual-board payload was found, and no SK boot or isolation test was performed.
 
-**The [single E cluster and MTE system registers](#single-e-cluster-and-mte-system-registers) took the 23E5207q mixed kernel past the CPU topology panic on M2 Max.** The virtual SPTM reports `ARM_LARGE_MEMORY` clear while J226 XNU expects it set. Both J226 controls stop at the same check. The virtual kernel reaches `launchd`. The [physical T8142 monitor](#t8142-sptm-stops-before-the-kernel) stops earlier at an EL2 register read.
+**The [virtual SPTM survey](#virtual-sptm-compatibility-survey) found no compatible monitor for the 23E5207q J226 kernel.** The same-build virtual monitor supplies the expected `ARM_LARGE_MEMORY` bit at `+0x340`. J226 reads `+0x348` and sees it clear. With the [single E cluster and MTE system registers](#single-e-cluster-and-mte-system-registers) on M2 Max, all 12 mixed retries stopped at this check. All 12 matching virtual kernels started CPU 1. The [physical T8142 monitor](#t8142-sptm-stops-before-the-kernel) stops earlier at an EL2 register read.
 
 The [latest offline link](#final-offline-relink) retained all 194 requested identifiers, 181 executable images and five XNU Exclave boot tasks. I [checked all 36 inferred bindings](#validation-of-the-36-inferred-bindings). Some short functions remain ambiguous and several donor labels misidentify virtual methods. The two [DriverKit records](#preserving-the-two-driverkit-records) now appear with regenerated identity fields.
 
@@ -559,7 +559,52 @@ panic: Mismatch of ARM_LARGE_MEMORY in SPTM (0)/XNU (0x10) @arm_init_sptm.c:1047
 
 The 12-second mixed run recorded its first console character at 354 ms. The J226 runs with both changes logged 698 CSSC operations, `tco=6 set=3 vectors=656 arithmetic=0 sysregs=3`, one AMX ID read, zero AMX operations and 148 early console characters. None started a second CPU, mounted root or reached driver attachment or Secure Kernel startup. All VMM runs exited with status zero, including the panics.
 
-The [public XNU startup check](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L900-L926) compares a flag supplied by SPTM with a compile-time XNU setting. The shipping mixed image tests bit 4 at `0x2ac4908`, then supplies the observed diagnostic values and line 1047 at `0x2ac4c08` when that bit is clear. **`0x10` is a feature mask.** Repeating with 2 GiB yielded exactly the same panic and register trace. In [public XNU](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/pmap/pmap.h#L115-L123), the option changes the bootstrap page-table reservation from 8 to 34 pages. The next compatibility question is whether a monitor that boots on the virtual platform supports the memory layout required by this kernel. A successful comparison alone would not establish that the layouts agree.
+The [public XNU startup check](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L900-L926) compares a flag supplied by SPTM with a compile-time XNU setting. The shipping mixed image tests bit 4 at `0x2ac4908`, then supplies the observed diagnostic values and line 1047 at `0x2ac4c08` when that bit is clear. **`0x10` is a feature mask.** Repeating with 2 GiB yielded exactly the same panic and register trace. In [public XNU](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/pmap/pmap.h#L115-L123), the option changes the bootstrap page-table reservation from 8 to 34 pages. The [follow-up survey](#virtual-sptm-compatibility-survey) checked which word each kernel actually reads.
+
+### Virtual SPTM compatibility survey
+
+**The 23E5207q virtual monitor already supplies the required memory flags for its own kernels. I found no virtual monitor that passed the J226 check.** The earlier panic shows what J226 read. The virtual and physical kernels disagree on where to read it.
+
+#### Where XNU reads the flags
+
+[Public XNU copies the SPTM boot arguments](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L696-L700) and later [checks the memory configuration](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/sptm/arm_init_sptm.c#L900-L926). I traced both checks in the shipping kernels. Each kernel below requires bit 4 (`ARM_LARGE_MEMORY`) set and bit 5 (`ARM_LARGE_MEMORY_KERNONLY`) clear. The expected result of `feature_flags & 0x30` is therefore `0x10`.
+
+| Build | Kernelcache | Flag load in decompressed file | Offset in SPTM arguments |
+| --- | --- | ---: | ---: |
+| 23E5207q | `kernelcache.release.vphone600` | `0x1d50cb0` | `+0x340` |
+| 23E5207q | `kernelcache.release.vresearch101` | `0x1ba8cb0` | `+0x340` |
+| 23E5207q | `kernelcache.release.j226c` | `0x2a28904` | `+0x348` |
+| 23E5207q | [Final mixed kernelcache](#final-offline-relink) | `0x2ac4904` | `+0x348` |
+| 23E244 | `kernelcache.release.vresearch101` | `0x1b8f7e0` | `+0x340` |
+| 24B115 | `kernelcache.release.vresearch101` | `0x251f788` | `+0x358` |
+
+A temporary VMM diagnostic sampled only those two bits from J226's copy of the boot arguments at CPU 0's existing `MSR RGSR_EL1` trap, just before the flag load. With **all 11 distinct 23-series monitors**, the mixed kernel's copy held `0x10` at `+0x340` and zero at `+0x348` after masking. With 24B115 it also saw zero at `+0x348`. The newer virtual kernel reads farther into the structure. J226's copy alone cannot establish the value delivered to that kernel. The observer made no changes to guest code, register state or boot arguments.
+
+The same-build comparison points to a difference in the SPTM–XNU boot argument layout. It explains why the diagnostic prints zero even when the virtual kernel expects and receives the required bits. It does not establish a uniform eight-byte shift, compatible page-table reservations or a compatible runtime monitor interface.
+
+#### Search coverage
+
+On 2026-12-22 I found 30 distinct Apple-hosted OS archive URLs in the [public PCC release data](https://security.apple.com/blog/pcc-security-research/), including all 16 cloudOS URLs in the [vPhone catalog](../../VPhoneKit/VPhoneCoreKit/Firmware/VPhoneFirmwareCatalog.swift). Entry `00027` from 2024-09-23 (`69fd2c17…`, no OS build listed) returned HTTP 403. The remaining **29 archives** had 74 virtual build identities, 16 for `vphone600ap` and 58 for `vresearch101ap`. All selected `Firmware/sptm.vresearch1.release.im4p`. Their manifest digests and file contents identified **19 distinct monitors**. The [per-build inventory](virtual_sptm_survey.tsv) records the source URLs, UUIDs, SHA-384 digests and representative builds tested.
+
+I also checked the [UniversalMac archives](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/Builder/KernelCollectionToolchain.swift#L46-L68) for 24B83, 24G90, 25F71 and 26B131. None of their 12 `vma2macosap` identities selected an SPTM, and the archives had no standalone virtual SPTM to try. This search covers publicly retrievable images in those sources.
+
+#### Boot results on M2 Max
+
+I used the standalone VMM at `e40312a1`, two vCPUs, 4 GiB, the single E cluster, CSSC, MTE and AMX experiments, and no translation cache. All trials kept the 23E5207q restore ramdisk, trust cache and SEP inputs fixed. Each ran in a scratch directory without an installed disk or network.
+
+I screened all 19 monitors with the original 23E5207q J226 kernel. Changing only SPTM left seven runs at the memory panic, five without a TXM bootstrap completion message and seven with seed-size errors. For the 12 early stops I repeated the test with each monitor's own TXM and `vresearch101ap` DeviceTree together. Seven more reached the same memory panic, including 22C161 and 22D72.
+
+**In total, 14 monitors reproduced the panic and five remain inconclusive.** 22B15054b and 22B83 reported a short random seed field. 22F30, 22F76 and 22G86 expected 256 seed bytes and received 24. None of the seven 22-series companion kernels contained the exact memory diagnostic used to identify the configuration.
+
+I retried the unchanged mixed IM4P (SHA-256 `87d023d02aeb792018e0dfa15879ba510a19a10841383f2660c79cf305aa35d6`) with all 12 monitors whose matching virtual kernels demonstrably require both memory settings. Each control used the representative build's own `kernelcache.release.vresearch101`, DeviceTree, TXM and SPTM.
+
+| Representative builds | DeviceTree and TXM for mixed boot | Mixed J226 | Matching virtual kernel |
+| --- | --- | --- | --- |
+| 23E5207q, 23E244, 23F5069b, 23F75, 23G71, 23G82, 23H20 | Fixed 23E5207q `vphone600ap` tree and TXM | 7 memory panics | 7 reached `launchd` |
+| 23B85, 23C55, 23D5114d, 23D129 | Each build's `vresearch101ap` tree and TXM | 4 memory panics | 4 started CPU 1, then panicked before mounting root |
+| 24B115 | Its `vresearch101ap` tree and TXM | 1 memory panic | Reached `launchd` |
+
+**All 12 mixed boots stopped at `Mismatch of ARM_LARGE_MEMORY in SPTM (0)/XNU (0x10) @arm_init_sptm.c:1047` before CPU 1 started.** An additional stock 23E5207q `vphone600` control reached `launchd`. Repeats with the ordinary VMM on 23E5207q, 23E244 and 24B115 reproduced the mixed panic. No run with J226 reached driver attachment or Secure Kernel startup.
 
 ### Platform questions beyond the first failures
 
@@ -753,9 +798,26 @@ unset VPHONE_HV_EXPERIMENTAL_E_CLUSTER
 3. Repeat the mixed case with `--dram-mb 2048`. For the optional cache check, omit `--no-aot-cache`, use one temporary `HOME` across three runs and toggle the E cluster off, on, off. I observed a miss and two hits. Both off runs reproduced the cluster panic and the on run reached the memory mismatch. The [tree is built after cache handling](../../VPhoneHypervisor/vphone_hv_boot.c#L1856-L1883), so changing topology needs no new code cache key.
 4. Unset all four experiment variables after testing.
 
+### Reproduce the virtual SPTM survey
+
+For the public archive list I used `ipsw` 3.1.763. The list changes over time. The [inventory](virtual_sptm_survey.tsv) pins the 29 readable archives for this comparison.
+
+```zsh
+set -euo pipefail
+ipsw --no-color download pcc --info --urls |
+  awk '$1 == "OS" {print $2}' |
+  grep '^https://updates\.cdn-apple\.com/private-cloud-compute/' |
+  sort -u
+```
+
+1. Read the root `BuildManifest.plist` and selected members with [VPhoneRemoteZip](../../VPhoneKit/VPhoneCoreKit/Firmware/VPhoneRemoteZip.swift#L67-L150). For each virtual identity, compare the raw IM4P SHA-384 with `Manifest → Ap,SecurePageTableMonitor → Digest` for the normal boot entry. The restore entry can have a different digest for the same path. Group identical IM4Ps by bytes. I also compared SHA-256 hashes of their decompressed contents.
+2. For each `tested_build`, verify the matching virtual kernel, TXM and tree against the manifest. In the decompressed kernel, use `ARM64Disassembler` to follow `ADRP` and `ADD` references to the memory panic string in `com.apple.kernel`. Trace the branch into that diagnostic back to `TBZ` on bit 4 and the preceding `LDR` in `__TEXT_EXEC`. Check the following `AND` with `0x20` and `CBNZ` against the kernel-only diagnostic. The TSV offset describes that representative's virtual kernel. A dash means a version string or diagnostic was unavailable.
+3. Start with the [E cluster and MTE retry](#reproduce-the-e-cluster-and-mte-retry). Substitute each representative's SPTM, then the paired inputs specified in the [boot results](#boot-results-on-m2-max). For the virtual controls use all four matching components. Compare the panic, `psci_on` and `bench.json` timings. The ordinary VMM reproduces the boot outcomes. Only the temporary observer printed the masked words.
+4. The 65 bounded trials comprised 19 original J226 screens, 12 paired retries and 13 virtual controls (4 seconds each), six original J226 observations and 12 mixed observations (3 seconds each), plus three uninstrumented mixed repeats (5–6 seconds). Count distinct monitors by `tested_build`, since a version string can identify multiple binaries.
+
 ## Decision for the next phase
 
-**Keep the mixed IM4P experimental.** For the virtual platform, look for an SPTM and XNU pair that agree on `ARM_LARGE_MEMORY`, `ARM_LARGE_MEMORY_KERNONLY` and the bootstrap page-table layout. Verify the monitor's supported configuration before testing further. Secondary CPU startup on J226, memory-tag enforcement, AMX context switching, interrupt setup and driver attachment remain open. For the physical monitor, establish the guest execution level and register behavior it expects before testing the payload.
+**Keep the mixed IM4P experimental.** The virtual kernels and J226 already agree on the two memory settings. Before another monitor swap, establish whether the candidate and J226 agree on the full SPTM boot argument layout, bootstrap page-table reservations and runtime monitor interface. The location of one flag field cannot establish compatibility. Secondary CPU startup on J226, memory-tag enforcement, AMX context switching, interrupt setup and driver attachment remain open. For the physical monitor, establish the guest execution level and register behavior it expects before testing the payload.
 
 The final mix meets the [production mixer's identifier check](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KernelCacheMixer.swift#L366-L378). That check cannot detect the changed DriverKit identity fields. The earlier build-root issue remains. Before adopting a recipe, test the matching DriverKit 23.0 bundles against the archived dictionaries and check the short wrappers, getters and destructor against an exact T8142 symbol source if one becomes available.
 
