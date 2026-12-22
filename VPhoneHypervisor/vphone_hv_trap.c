@@ -717,6 +717,47 @@ static void el0_ec0_resume_ml_sign(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vc
 // any interrupted GPR has changed. A non-match must leave XNU in control.
 enum boot_insn_status { BOOT_UNHANDLED, BOOT_EMULATED, BOOT_ERROR };
 
+static enum boot_insn_status resume_boot_insn(hv_vcpu_t vcpu, uint64_t elr, uint64_t spsr) {
+    if (hv_vcpu_set_reg(vcpu, HV_REG_CPSR, spsr) != HV_SUCCESS ||
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, elr + 4) != HV_SUCCESS) return BOOT_ERROR;
+    return BOOT_EMULATED;
+}
+
+// Per-vCPU MTE register state only. Allocation tag access stays disabled,
+// so IRG does not advance RGSR and the VMM generates no tag faults.
+static bool emulate_mte_sysreg(uint32_t insn, uint64_t elr) {
+    vphone_hv_ap_cpu_t *cpu = vphone_hv_t_cpu;
+    uint64_t *reg, mask;
+    const char *name;
+    switch (insn & 0xffdfffe0U) { // ignore MRS/MSR direction and Rt
+    case 0xd51810c0U:
+        name = "GCR_EL1"; reg = &cpu->mte_gcr;
+        mask = 0x1ffffU; // RRND and Exclude
+        break;
+    case 0xd51810a0U:
+        name = "RGSR_EL1"; reg = &cpu->mte_rgsr;
+        // TAG[3:0] and SEED[23:8], extended to [55:8] when RRND is set.
+        mask = (cpu->mte_gcr & (1U << 16)) ? UINT64_C(0x00ffffffffffff0f) : 0x00ffff0fU;
+        break;
+    case 0xd5185600U:
+        name = "TFSR_EL1"; reg = &cpu->mte_tfsr; mask = 3;
+        break;
+    case 0xd5185620U:
+        name = "TFSRE0_EL1"; reg = &cpu->mte_tfsre0; mask = 3;
+        break;
+    default:
+        return false;
+    }
+    bool read = (insn & (1U << 21)) != 0;
+    unsigned rt = insn & 31U;
+    if (read) vphone_hv_set_gpr(rt, *reg & mask);
+    else *reg = vphone_hv_get_gpr(rt) & mask;
+    cpu->mte_sysreg_cnt++;
+    if (vphone_hv_g_verbose && cpu->mte_sysreg_cnt <= 8)
+        fprintf(stderr, "[CPU%u MTE] %s %s elr=0x%llx\n", cpu->cpu_id, read ? "MRS" : "MSR", name, elr);
+    return true;
+}
+
 static enum boot_insn_status emulate_boot_amx(hv_vcpu_t vcpu, uint32_t insn, uint64_t elr, uint64_t spsr) {
     vphone_hv_ap_cpu_t *cpu = vphone_hv_t_cpu;
     uint64_t sctlr;
@@ -736,8 +777,7 @@ static enum boot_insn_status emulate_boot_amx(hv_vcpu_t vcpu, uint32_t insn, uin
             fprintf(stderr, "[CPU%u AMX] unsupported elr=0x%llx insn=0x%08x\n", cpu->cpu_id, elr, insn);
         return BOOT_UNHANDLED;
     }
-    if (hv_vcpu_set_reg(vcpu, HV_REG_CPSR, spsr) != HV_SUCCESS ||
-        hv_vcpu_set_reg(vcpu, HV_REG_PC, elr + 4) != HV_SUCCESS) return BOOT_ERROR;
+    if (resume_boot_insn(vcpu, elr, spsr) == BOOT_ERROR) return BOOT_ERROR;
     cpu->amx_ops++;
     return BOOT_EMULATED;
 }
@@ -763,6 +803,8 @@ static enum boot_insn_status emulate_boot_insn(hv_vcpu_t vcpu, uint32_t slot, ui
     uint64_t pa = vphone_hv_guest_va_to_pa_raw(vcpu, vphone_hv_t_cpu->gxf.guest_ttbr0_el1, elr);
     uint32_t insn = ram_rd32(pa);
     if (amx) return emulate_boot_amx(vcpu, insn, elr, spsr);
+    if (vphone_hv_g_emulate_mte && emulate_mte_sysreg(insn, elr))
+        return resume_boot_insn(vcpu, elr, spsr);
     uint64_t rn = vphone_hv_get_gpr((insn >> 5) & 31U);
     uint64_t rm = vphone_hv_get_gpr((insn >> 16) & 31U);
     uint64_t result;
@@ -780,8 +822,7 @@ static enum boot_insn_status emulate_boot_insn(hv_vcpu_t vcpu, uint32_t slot, ui
     } else {
         vphone_hv_set_gpr(insn & 31U, result);
     }
-    if (hv_vcpu_set_reg(vcpu, HV_REG_CPSR, spsr) != HV_SUCCESS ||
-        hv_vcpu_set_reg(vcpu, HV_REG_PC, elr + 4) != HV_SUCCESS) return BOOT_ERROR;
+    if (resume_boot_insn(vcpu, elr, spsr) == BOOT_ERROR) return BOOT_ERROR;
     uint64_t *count = is_cssc ? &vphone_hv_t_cpu->cssc_cnt : &vphone_hv_t_cpu->mte_reg_cnt;
     (*count)++;
     if (vphone_hv_g_verbose && *count == 1)

@@ -1868,7 +1868,19 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         vphone_hv_set_err(err_buf, err_cap, "DeviceTree parse failed");
         return false;
     }
-    vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, vphone_hv_g_smp_cpus); vphone_dt_remove_child(root, "vram");
+    vphone_dt_sanitize_templates(root);
+    vphone_dt_trim_cpus(root, vphone_hv_g_smp_cpus);
+    const char *e_cluster = getenv("VPHONE_HV_EXPERIMENTAL_E_CLUSTER");
+    if (e_cluster && !strcmp(e_cluster, "1") && !vphone_hv_g_boot_disk &&
+        !vphone_hv_g_dfu_mode && !vphone_hv_g_snap_restoring) {
+        if (!vphone_dt_set_e_cluster(root, vphone_hv_g_smp_cpus)) {
+            vphone_dt_free(root);
+            vphone_hv_set_err(err_buf, err_cap, "cannot apply E cluster to DeviceTree (expected flat CPU IDs)");
+            return false;
+        }
+        fprintf(stderr, "[VMM] Experimental E cluster id=0 cpus=%u\n", vphone_hv_g_smp_cpus);
+    }
+    vphone_dt_remove_child(root, "vram");
     vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen"), *mmap_n = vphone_dt_find(chosen, "memory-map"), *defs = vphone_dt_find(root, "defaults"), *mem_n = vphone_dt_find(root, "memory");
     uint64_t ecid = vphone_hv_g_ecid; uint32_t z32 = 0, dscl = vphone_hv_g_scale, cid = 0xfe01U, bid = 0x90U, sflag = atomic_load(&vphone_hv_g_use_sep) ? 1U : 0U;
     uint8_t rseed[256], cl4[192];

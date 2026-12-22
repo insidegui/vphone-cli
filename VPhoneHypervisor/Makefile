@@ -154,7 +154,13 @@ test-code-copies:
 		Tests/CodeCopyTests.c vphone_hv_shadow.c vphone_hv_xlat.c -o $(OUT)/CodeCopyTests
 	@$(OUT)/CodeCopyTests
 
-.PHONY: test-cssc test-mte test-amx test-amx-hvf test-boot-traps
+.PHONY: test-cssc test-mte test-amx test-amx-hvf test-boot-traps test-cpu-cluster
+test-cpu-cluster:
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -std=c11 $(ARCHFLAGS) \
+		Tests/CPUClusterTests.c vphone_hv_fw.c -lcompression -o $(OUT)/CPUClusterTests
+	@$(OUT)/CPUClusterTests
+
 test-cssc: test-boot-traps
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -std=c11 $(ARCHFLAGS) \
@@ -209,10 +215,10 @@ test-usb:
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
-	  $(OUT)/CSSCTests $(OUT)/CSSCTrapTests $(OUT)/MTETests $(OUT)/AMXTests $(OUT)/AMXProbe $(OUT)/AMXInstructions.o \
+	  $(OUT)/CSSCTests $(OUT)/CSSCTrapTests $(OUT)/MTETests $(OUT)/CPUClusterTests $(OUT)/AMXTests $(OUT)/AMXProbe $(OUT)/AMXInstructions.o \
 	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/UsbTransportTests $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
-	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM CSSCTests.dSYM MTETests.dSYM AMXTests.dSYM)
+	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM CSSCTests.dSYM MTETests.dSYM CPUClusterTests.dSYM AMXTests.dSYM)
 
 test-snapshot: $(OUT)/libvphone_hv.a Tests/SnapshotTests.c
 	$(CC) $(CFLAGS) Tests/SnapshotTests.c $(OUT)/libvphone_hv.a $(LDFLAGS) -o $(OUT)/snapshot_tests

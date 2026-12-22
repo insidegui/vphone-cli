@@ -7,6 +7,7 @@
 
 extern const uint32_t cssc_register[2][7], cssc_other[7], cssc_zero[2];
 extern const uint32_t mte_tco[6], mte_register[10], mte_other[10];
+extern const uint32_t mte_sysreg[11];
 static vphone_hv_ap_cpu_t cpu;
 static vphone_hv_vmm_ctx_t ctx;
 static uint64_t gprs[31], pc, cpsr, spsr, esr, elr, vbar, sp0, sp1;
@@ -98,6 +99,50 @@ static void test_mte_vectors(uint32_t *word) {
     assert(cpu.mte_reg_cnt == 2 && cpu.mte_vector_cnt == 4);
 }
 
+static void test_mte_sysregs(uint32_t *word) {
+    unsigned before = writes;
+    *word = mte_sysreg[0];
+    gprs[8] = UINT64_MAX;
+    vphone_hv_g_emulate_mte = false;
+    assert(!trap(4));
+    vphone_hv_g_emulate_mte = true;
+    assert(!trap(8) && !trap(0));
+    *word = mte_sysreg[10]; // SCTLR_EL1
+    assert(!trap(4) && writes == before && cpu.mte_sysreg_cnt == 0);
+
+    // Narrow seed when RRND is clear. A write leaves the source untouched.
+    *word = mte_sysreg[2];
+    assert(trap(4) && gprs[8] == UINT64_MAX && cpu.mte_rgsr == 0xffff0f);
+    assert(pc == elr + 4 && cpsr == spsr);
+    const uint64_t expected[] = {0x1ffff, 0x00ffffffffffff0fULL, 1, 2};
+    for (unsigned i = 0; i < 4; i++) {
+        gprs[8] = i < 2 ? UINT64_MAX : (UINT64_MAX - 3) | expected[i];
+        *word = mte_sysreg[i * 2];
+        assert(trap(4));
+    }
+    assert(tco(1, pc));
+    for (unsigned i = 0; i < 4; i++) {
+        *word = mte_sysreg[i * 2 + 1];
+        assert(tco(0, vbar + 0x204) && cpu.tco && gprs[9] == expected[i]);
+    }
+    assert(cpu.mte_sysreg_cnt == 9 && cpu.mte_reg_cnt == 2);
+
+    // Same GPR mock, separate vCPU state.
+    static vphone_hv_ap_cpu_t other;
+    vphone_hv_t_cpu = &other;
+    *word = mte_sysreg[1];
+    assert(trap(4) && !gprs[9] && other.mte_sysreg_cnt == 1);
+    vphone_hv_t_cpu = &cpu;
+    assert(trap(4) && gprs[9] == expected[0]);
+    *word = mte_sysreg[9];
+    before = writes;
+    assert(trap(4) && writes == before + 2); // discarded read, CPSR and PC only
+    *word = mte_sysreg[8];
+    assert(trap(4) && !cpu.mte_gcr);
+    *word = mte_sysreg[3];
+    assert(trap(4) && gprs[9] == 0xffff0f);
+}
+
 static void test_amx_vectors(uint32_t *word) {
     // AMXIDR is read-only in the opt-in, unguarded profile only.
     vphone_hv_handle_s3_access(&cpu.gxf, 1, 4, 3, 6, 15, 2, 7, pc);
@@ -170,6 +215,7 @@ int main(void) {
     word = cssc_zero[1];
     assert(trap(4) && writes == 11 && cpu.cssc_cnt == 4);
     test_mte_vectors(&word);
+    test_mte_sysregs(&word);
     test_amx_vectors(&word);
     puts("CSSC, MTE and AMX exception and register tests passed");
 }

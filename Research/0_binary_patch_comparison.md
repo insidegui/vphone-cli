@@ -2,6 +2,14 @@
 
 The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP association fix to the HEV source at build time. It runs on the existing guest firmware.
 
+> **Single E cluster and MTE registers in vphone-hv (2026-12-22).**
+> On direct ramdisk boots, `VPHONE_HV_EXPERIMENTAL_E_CLUSTER=1` labels the
+> retained virtual CPUs as one efficiency cluster in the in-memory DeviceTree.
+> The existing MTE experiment now models four per-vCPU registers. With CSSC
+> and AMX enabled as well, all three J226 collections reach the
+> [SPTM memory configuration check](Host/secure_exclaves.md#single-e-cluster-and-mte-system-registers).
+> The IM4Ps, firmware presets and translation cache keys are unchanged.
+
 > **AMX experiment in vphone-hv (2026-12-22).**
 > On direct ramdisk boots, `VPHONE_HV_EXPERIMENTAL_AMX=1` supplies a virtual
 > AMX ID and a subset of EL1 instructions through existing traps. This

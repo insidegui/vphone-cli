@@ -413,6 +413,34 @@ void vphone_dt_trim_cpus(vphone_dt_node_t *root, uint32_t max_cpus) {
     cpus->nchildren = max_cpus;
 }
 
+// The virtual MPIDRs already describe cluster 0 with Aff0 == vCPU index.
+// Check the whole trimmed tree before adding Apple cluster metadata.
+bool vphone_dt_set_e_cluster(vphone_dt_node_t *root, uint32_t num_cpus) {
+    vphone_dt_node_t *cpus = vphone_dt_find(root, "cpus");
+    if (!num_cpus || num_cpus > VPHONE_MAX_AP_CPUS || !cpus || cpus->nchildren != num_cpus) return false;
+    for (uint32_t i = 0; i < num_cpus; i++) {
+        const vphone_dt_node_t *cpu = &cpus->children[i];
+        bool found_reg = false;
+        for (uint32_t j = 0; j < cpu->nprops; j++) {
+            const dt_prop_t *p = &cpu->props[j];
+            if (!strcmp(p->name, "cluster-type") || !strcmp(p->name, "cluster-id")) return false;
+            if (strcmp(p->name, "reg")) continue;
+            if (found_reg || p->len != sizeof(i) || memcmp(p->val, &i, sizeof(i))) return false;
+            found_reg = true;
+        }
+        if (!found_reg) return false;
+    }
+    const uint32_t cluster = 0;
+    for (uint32_t i = 0; i < num_cpus; i++) {
+        vphone_dt_node_t *cpu = &cpus->children[i];
+        vphone_dt_set_prop(cpu, "cluster-type", "E", sizeof("E"));
+        vphone_dt_set_prop(cpu, "cluster-id", &cluster, sizeof(cluster));
+        if (vphone_dt_prop_len(cpu, "cluster-type") != sizeof("E") ||
+            vphone_dt_prop_len(cpu, "cluster-id") != sizeof(cluster)) return false;
+    }
+    return true;
+}
+
 void vphone_dt_relocate_gic(vphone_dt_node_t *root, uint64_t gicd_base, uint64_t gicr_base) {
     if (!root) return;
     bool is_gic = false;

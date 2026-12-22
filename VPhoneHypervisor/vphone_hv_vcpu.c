@@ -1919,9 +1919,9 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
             fprintf(stderr, "[CPU%u AMX] id_reads=%llu ops=%llu rejected=%llu\n", cpu_id,
                     vphone_hv_t_cpu->amx_id_reads, vphone_hv_t_cpu->amx_ops, vphone_hv_t_cpu->amx_rejected);
         if (vphone_hv_g_emulate_mte)
-            fprintf(stderr, "[CPU%u MTE] tco=%llu set=%llu vectors=%llu arithmetic=%llu\n", cpu_id,
+            fprintf(stderr, "[CPU%u MTE] tco=%llu set=%llu vectors=%llu arithmetic=%llu sysregs=%llu\n", cpu_id,
                     vphone_hv_t_cpu->tco_cnt, vphone_hv_t_cpu->tco_one_cnt, vphone_hv_t_cpu->mte_vector_cnt,
-                    vphone_hv_t_cpu->mte_reg_cnt);
+                    vphone_hv_t_cpu->mte_reg_cnt, vphone_hv_t_cpu->mte_sysreg_cnt);
         fprintf(stderr, "[CPU%u EXIT] pc=0x%llx lr=0x%llx elr=0x%llx cpsr=0x%llx esr=0x%llx far=0x%llx vctl=0x%llx hvc=%llu\n", cpu_id, epc, lr, elr, cpsr, esr, far, vctl, vphone_hv_t_cpu->hvc_cnt);
         if (cpu_id == 0 && vphone_hv_g_ram && vphone_hv_g_ram[0x02000000]) {
             fprintf(stderr, "[ELOG] ");

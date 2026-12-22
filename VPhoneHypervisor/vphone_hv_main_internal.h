@@ -62,6 +62,7 @@ typedef struct {
     uint64_t last_root_epoch, last_nested_full_seq, last_va_seq, last_root_va_seq, last_shared_va_seq, last_sprr0, last_sprr1, sprr_gen, tlbi_stub_tt1, hvc_cnt, mmio_cnt, genter_cnt, gexit_cnt, eret_cnt, vbar_cnt, ttbr0_wr_cnt, ttbr0_rd_cnt;
     uint64_t sctlr_wr_cnt, sctlr_rd_cnt, exc_reg_cnt, pan_cnt, txm_svc_cnt, uart_putc_cnt, tlbi_stub_cnt, el0_ec0_cnt, nopac_cnt, s3_hvc_cnt, el0_x1_cnt, el0_gfni_cnt;
     uint64_t cssc_cnt, tco_cnt, tco_one_cnt, mte_vector_cnt, mte_reg_cnt;
+    uint64_t mte_gcr, mte_rgsr, mte_tfsr, mte_tfsre0, mte_sysreg_cnt;
     bool tco;
     vphone_amx_t amx;
     uint64_t amx_id_reads, amx_ops, amx_rejected;

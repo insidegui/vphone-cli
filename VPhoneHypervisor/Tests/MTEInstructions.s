@@ -11,6 +11,20 @@ _mte_tco:
     msr tco, xzr
     mrs xzr, tco
 
+.globl _mte_sysreg
+_mte_sysreg:
+    msr gcr_el1, x8
+    mrs x9, gcr_el1
+    msr rgsr_el1, x8
+    mrs x9, rgsr_el1
+    msr tfsr_el1, x8
+    mrs x9, tfsr_el1
+    msr tfsre0_el1, x8
+    mrs x9, tfsre0_el1
+    msr gcr_el1, xzr
+    mrs xzr, gcr_el1
+    mrs x9, sctlr_el1
+
 .globl _mte_register
 _mte_register:
     addg x0, x1, #1008, #15
