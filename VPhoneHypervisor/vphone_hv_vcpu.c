@@ -1905,6 +1905,8 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
         hv_vcpu_get_reg(vcpu, HV_REG_LR, &lr);
         hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ELR_EL1, &elr); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ESR_EL1, &esr);
         hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_FAR_EL1, &far); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_CNTV_CTL_EL0, &vctl);
+        if (vphone_hv_t_cpu->cssc_cnt)
+            fprintf(stderr, "[CPU%u CSSC] emulated=%llu\n", cpu_id, vphone_hv_t_cpu->cssc_cnt);
         fprintf(stderr, "[CPU%u EXIT] pc=0x%llx lr=0x%llx elr=0x%llx cpsr=0x%llx esr=0x%llx far=0x%llx vctl=0x%llx hvc=%llu\n", cpu_id, epc, lr, elr, cpsr, esr, far, vctl, vphone_hv_t_cpu->hvc_cnt);
         if (cpu_id == 0 && vphone_hv_g_ram && vphone_hv_g_ram[0x02000000]) {
             fprintf(stderr, "[ELOG] ");

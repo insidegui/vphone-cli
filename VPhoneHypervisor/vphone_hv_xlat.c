@@ -3,6 +3,45 @@
 
 #include <string.h>
 
+bool vphone_xlat_emulate_cssc(uint32_t insn, uint64_t rn, uint64_t rm, uint64_t *result) {
+    const unsigned width = (insn >> 31) ? 64 : 32;
+    const uint64_t mask = width == 64 ? UINT64_MAX : UINT32_MAX;
+    const uint64_t sign = UINT64_C(1) << (width - 1);
+    rn &= mask;
+
+    // Data processing (one source). Unsigned negation also handles INT_MIN.
+    switch (insn & 0x7ffffc00U) {
+    case 0x5ac01800U: // CTZ
+        *result = rn ? (unsigned)__builtin_ctzll(rn) : width;
+        return true;
+    case 0x5ac01c00U: // CNT
+        *result = __builtin_popcountll(rn);
+        return true;
+    case 0x5ac02000U: // ABS
+        *result = (rn & sign) ? (-rn & mask) : rn;
+        return true;
+    }
+
+    // SMAX, UMAX, SMIN, UMIN share the same two-bit operation field.
+    unsigned op;
+    if ((insn & 0x7fe0f000U) == 0x1ac06000U) {
+        op = (insn >> 10) & 3U;
+    } else if ((insn & 0x7ff00000U) == 0x11c00000U) {
+        op = (insn >> 18) & 3U;
+        rm = (insn >> 10) & 0xffU;
+        if (!(op & 1U) && (rm & 0x80U)) rm |= ~UINT64_C(0xff);
+    } else {
+        return false;
+    }
+    rm &= mask;
+    // Flipping the sign bit maps signed order to unsigned order at either width.
+    const uint64_t bias = (op & 1U) ? 0 : sign;
+    const bool minimum = (op & 2U) != 0;
+    const bool less = (rn ^ bias) < (rm ^ bias);
+    *result = (less == minimum) ? rn : rm;
+    return true;
+}
+
 enum {
     VP_XLAT_PACIASP    = 0xD503233FU,
     VP_XLAT_PACIBSP    = 0xD503237FU,

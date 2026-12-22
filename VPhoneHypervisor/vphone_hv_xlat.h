@@ -5,9 +5,11 @@
 #include <stdint.h>
 
 /*
- * Rosetta 2-style static ARM64E_X1 instruction translator and Apple GFNI SIMD
- * emulator for VPhoneHypervisor shadow CodeCopy pages and HVC #0x5058 traps.
+ * ARM64 instruction translation and emulation for VPhoneHypervisor.
  */
+
+/* Scalar FEAT_CSSC. Pass zero for ZR. Non-CSSC words leave result untouched. */
+bool vphone_xlat_emulate_cssc(uint32_t insn, uint64_t rn, uint64_t rm, uint64_t *result);
 
 /* Lowers a single ARM64E_X1 (FEAT_PAuth_LR / FEAT_CPA) instruction word to its
  * plain arm64e equivalent. Returns true if lowered, false otherwise. */

@@ -705,6 +705,39 @@ static void el0_ec0_resume_ml_sign(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vc
     vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, vctx->hooks.ml_sign_state_va + slide);
 }
 
+// Early XNU can still be using the hooked monitor vectors. At the first
+// instruction of a synchronous vector the interrupted GPRs are intact.
+static bool emulate_boot_cssc(hv_vcpu_t vcpu, uint32_t slot, uint64_t pc) {
+    if (slot != 0 && slot != 4) return false;
+    const char *enabled = getenv("VPHONE_HV_EXPERIMENTAL_CSSC");
+    if (!enabled || strcmp(enabled, "1") != 0) return false;
+
+    uint64_t esr, vbar, elr, spsr;
+    if (hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ESR_EL1, &esr) != HV_SUCCESS ||
+        esr != (1ULL << 25) || // EC=Unknown, IL=32, ISS=0
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, &vbar) != HV_SUCCESS ||
+        !vbar || pc != vbar + slot * 0x80ULL + 4 ||
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SPSR_EL1, &spsr) != HV_SUCCESS ||
+        (spsr & 0x1fU) != (slot == 0 ? 4U : 5U) || // AArch64 EL1t or EL1h
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ELR_EL1, &elr) != HV_SUCCESS ||
+        (elr & 3U) || elr > UINT64_MAX - 4) return false;
+
+    uint64_t pa = vphone_hv_guest_va_to_pa_raw(vcpu, vphone_hv_t_cpu->gxf.guest_ttbr0_el1, elr);
+    uint32_t insn = ram_rd32(pa);
+    uint64_t rn = vphone_hv_get_gpr((insn >> 5) & 31U);
+    uint64_t rm = vphone_hv_get_gpr((insn >> 16) & 31U);
+    uint64_t result;
+    if (!vphone_xlat_emulate_cssc(insn, rn, rm, &result)) return false;
+
+    vphone_hv_set_gpr(insn & 31U, result);
+    if (hv_vcpu_set_reg(vcpu, HV_REG_CPSR, spsr) != HV_SUCCESS ||
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, elr + 4) != HV_SUCCESS) return false;
+    vphone_hv_t_cpu->cssc_cnt++;
+    if (vphone_hv_g_verbose && vphone_hv_t_cpu->cssc_cnt == 1)
+        fprintf(stderr, "[CPU%u CSSC] first elr=0x%llx insn=0x%08x\n", vphone_hv_t_cpu->cpu_id, elr, insn);
+    return true;
+}
+
 bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc) {
     vphone_hv_gxf_state_t *gxf = &vphone_hv_t_cpu->gxf;
     vphone_hv_t_cpu->hvc_cnt++;
@@ -1220,7 +1253,8 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         gxf->virt_pan = (imm == 0x4721U);
         if (imm == 0x4720U) { uint64_t cp = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp); if (cp & (1ULL << 22)) hv_vcpu_set_reg(vcpu, HV_REG_CPSR, cp & ~(1ULL << 22)); }
     } else if (imm >= 0x47e0U && imm < 0x47f0U) {
-        uint32_t slot = imm - 0x47e0U; if (!gxf->guarded) return false;
+        uint32_t slot = imm - 0x47e0U;
+        if (!gxf->guarded) return emulate_boot_cssc(vcpu, slot, pc);
         static const hv_sys_reg_t cr[4] = {HV_SYS_REG_ELR_EL1, HV_SYS_REG_SPSR_EL1, HV_SYS_REG_ESR_EL1, HV_SYS_REG_FAR_EL1};
         static const uint8_t si[4] = {2, 3, 4, 5}, gi[4] = {6, 3, 5, 7};
         uint64_t cv[4] = {0};

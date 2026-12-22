@@ -6,7 +6,7 @@
 
 The evidence rules out enabling Exclaves on these builds by supplying a bundle or changing a DeviceTree property alone. Whether the `vresearch1` Secure Page Table Monitor (SPTM) could independently start an appropriate Secure Kernel (SK) remains open. No matching virtual-board payload was found, and no SK boot or isolation test was performed.
 
-**The [mixed kernelcache reached early XNU startup](#23e5207q-boot-results) with the virtual SPTM on an M2 Max.** It stopped at a scalar `UMIN` instruction before driver attachment. The physical T8142 monitor stopped earlier at an EL2 register read. Both failures reproduced with original Apple kernelcaches. The stock virtual configuration reached `launchd`.
+**The [CSSC prototype on M2 Max](#cssc-emulation-on-m2-max) took the mixed kernelcache past 45 scalar min/max instructions in early XNU.** The next blocker is a memory-tagging instruction, `msr TCO, #1`. The original J226 kernel reached the same fault. The [physical T8142 monitor](#t8142-sptm-stops-before-the-kernel) stopped earlier at an EL2 register read. The stock virtual configuration reached `launchd`.
 
 The [latest offline link](#final-offline-relink) retained all 194 requested identifiers, 181 executable images and five XNU Exclave boot tasks. I [checked all 36 inferred bindings](#validation-of-the-36-inferred-bindings). Some short functions remain ambiguous and several donor labels misidentify virtual methods. The two [DriverKit records](#preserving-the-two-driverkit-records) now appear with regenerated identity fields.
 
@@ -327,7 +327,7 @@ The builder records absolute paths, so another staged root can change the output
 
 ## 23E5207q boot results
 
-**The mixed image entered XNU with the virtual monitor. The first blocking instruction was scalar `UMIN` in early kernel startup.** With the physical monitor the first blocker moved earlier, to a read of `TPIDR_EL2` inside SPTM. The original Apple images reproduced both failures independently of the six additions.
+**The baseline mixed image entered XNU with the virtual monitor and stopped at scalar `UMIN`.** The [CSSC retry](#cssc-emulation-on-m2-max) advances beyond this point. With the physical monitor the first blocker moved earlier, to a read of `TPIDR_EL2` inside SPTM. The original Apple images reproduced both failures independently of the six additions.
 
 ### Test setup and controls
 
@@ -355,7 +355,7 @@ With the mixed image the last monitor message was `TXM bootstrap complete.` The 
 
 The faulting instruction was `umin x8, x11, x8`. Arm specifies [scalar UMIN (register)](https://support.arm.com/documentation/ddi0602/2023-09/Base-Instructions/UMIN--register---Unsigned-Minimum--register--) as part of FEAT_CSSC. This host reported `hw.optional.arm.FEAT_CSSC: 0`. The guest raised a synchronous exception with `ESR_EL1 = 0x02000000` (exception class zero). I verified that the instruction in guest memory at the saved address still matched the original file. The same instruction faulted at boot-segment offset `+0x49a4` in all three T8142 kernels.
 
-This failure ended the run in about 0.3–0.4 seconds with 125 hypervisor calls, well before either the 8- or 12-second watchdog. The [vector handler](../../VPhoneHypervisor/vphone_hv_trap.c#L1222-L1238) received slot zero (`0x47e0`) outside guarded execution and returned false. That [ends the vCPU loop](../../VPhoneHypervisor/vphone_hv_vcpu.c#L1864), but the [CLI worker](../../VPhoneHypervisor/vphone_hv_cli.c#L91-L98) still returned zero. **Exit status alone would have classified this failed boot as a success.**
+This failure ended the run in about 0.3–0.4 seconds with 125 hypervisor calls, well before either the 8- or 12-second watchdog. The [vector handler](../../VPhoneHypervisor/vphone_hv_trap.c#L1255-L1272) received slot zero (`0x47e0`) outside guarded execution and returned false with emulation off. That [ends the vCPU loop](../../VPhoneHypervisor/vphone_hv_vcpu.c#L1864), but the [CLI worker](../../VPhoneHypervisor/vphone_hv_cli.c#L91-L98) still returned zero. **Exit status alone would have classified this failed boot as a success.**
 
 ### T8142 SPTM stops before the kernel
 
@@ -375,6 +375,45 @@ I first reproduced the stops with the standalone VMM's verbose exit log and benc
 The unmodified and rebuilt J226 controls put the XNU instruction at file offset `0x30f89a4`. The virtual addresses above belong to individual runs. The final PC in each verbose log was in an exception vector or wait loop. Using it instead of the saved exception address would misidentify the blocker.
 
 **The experiment stopped before driver attachment.** It cannot validate the six drivers at runtime, distinguish the ambiguous linker bindings, exercise DriverKit matching or establish Exclave isolation. The two different failures explain why the next test depends on which monitor is under study.
+
+### CSSC emulation on M2 Max
+
+**The mixed kernel passed the original `UMIN` fault. The next confirmed fault is `msr TCO, #1` during a string comparison in early XNU.** The original and relinked J226 controls reproduced it. All three stopped before the first UART byte or secondary CPU start.
+
+I rebuilt the standalone VMM with the [CSSC decoder](../../VPhoneHypervisor/vphone_hv_xlat.c#L6-L43) and an opt-in [exception handler](../../VPhoneHypervisor/vphone_hv_trap.c#L708-L740). I kept the 23E5207q inputs, virtual `vresearch1` SPTM, `vphone600ap` tree and restore ramdisk from the [baseline](#test-setup-and-controls). The mixed IM4P hash was unchanged. The separate `t8142` monitor failure precedes this path.
+
+| Kernelcache | CSSC fallback | Emulations on CPU 0 | Result |
+| --- | --- | ---: | --- |
+| Mixed | Off | 0 | Original `UMIN` stop after 125 hypervisor calls, 354 ms |
+| Mixed | On | 45 | 178 hypervisor calls, then watchdog in XNU's synchronous vector |
+| Original `j226c` | On | 45 | Same |
+| Relinked `j226c` control | On | 45 | Same |
+| Original `vphone600` | On | 0 | Mounted `md0` at 549 ms and reached `launchd` at 559 ms |
+
+The three J226 configurations gave the same counts with 5- and 12-second watchdogs. A trace recorded nine executions at each of five `__TEXT_BOOT_EXEC` offsets. They were `UMIN` at `+0x49a4`, `+0x4fb0` and `+0x4fc8`, and `UMAX` at `+0x4fb4` and `+0x4fcc`. The 45 emulations cover this early scan. They provide no runtime evidence for the six drivers.
+
+#### What the prototype handles
+
+`VPHONE_HV_EXPERIMENTAL_CSSC=1` enables a fallback while the existing monitor vectors still receive early XNU exceptions. It accepts only unguarded synchronous AArch64 EL1 exceptions at the expected vector entry, with `ESR_EL1 = 0x02000000` and a matching saved mode. It fetches the word at the translated `ELR_EL1`, computes the register result, restores the saved processor state including flags and resumes at `ELR_EL1 + 4`. Other instructions retain the existing failure path.
+
+The decoder supports scalar W and X forms of `ABS`, `CNT`, `CTZ`, `SMAX`, `UMAX`, `SMIN` and `UMIN`. The min/max forms take a register or an eight-bit immediate, [signed](https://support.arm.com/documentation/ddi0602/2025-09/Base-Instructions/SMAX--immediate---Signed-maximum--immediate--) or [unsigned](https://support.arm.com/documentation/ddi0602/2025-09/Base-Instructions/UMAX--immediate---Unsigned-maximum--immediate--) as appropriate. [Arithmetic tests](../../VPhoneHypervisor/Tests/CSSCTests.c) use [assembler-generated words](../../VPhoneHypervisor/Tests/CSSCInstructions.s) and C reference results, including every immediate encoding. [Register tests](../../VPhoneHypervisor/Tests/CSSCTrapTests.c) exercise the HVC handler with simulated register state and check flags, PC, aliased operands, zero registers and rejection of unrelated exceptions.
+
+The CSSC fallback adds no writes to guest code and leaves CPU feature registers unchanged. Once XNU installs its own vectors the fallback no longer sees these exceptions. It provides no EL0 or guarded-mode coverage and makes no timing guarantees. The repository's separate [kernel CSSC fallback](../Guest/iphone_duo_bringup.md#kernel-cssc-fallback-2026-10-25) handles EL0 instructions after XNU is running. It cannot receive this early EL1 fault.
+
+#### Distinguishing the first fault from the vector loop
+
+At watchdog expiry both PC and `ELR_EL1` pointed at `VBAR_EL1 + 0x200`, the EL1 SP1 synchronous vector. Its first instruction was `msr TCO, #0`. The [XNU vector layout](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/arm64/locore.s#L424-L447) places the EL1 SP0 synchronous vector at the base. That entry also started with `msr TCO, #0`. A fault on vector entry overwrites the saved return address.
+
+To recover the earlier exception, I used a separate diagnostic build that stopped on an instruction fetch at the SP0 vector **before** its first instruction ran. It alternated guest execute watches between the comparison and vector pages, allowing unrelated fetches to proceed. The saved mode was EL1t and the syndrome was `0x02000000`. I translated the saved address and checked the guest instruction against the decompressed file with `ARM64Disassembler`.
+
+| Kernelcache | Saved `ELR_EL1` on SP0 entry | Guest physical address | File offset of `msr TCO, #1` | File offset of SP1 vector |
+| --- | --- | --- | --- | --- |
+| Mixed | `0xfffffe0029b2f51c` | `0x85a1b51c` | `0x28d751c` | `0x28d3200` |
+| Original and relinked `j226c` | `0xfffffe00299f751c` | `0x859b351c` | `0x283b51c` | `0x2837200` |
+
+The [matched map](#t8142-symbol-map-and-link-retry) labels the original comparison routine `_strncmp` at unslid `0xfffffe000983f4d0`. The fault is at `+0x4c`. The name comes from the cross-build match. The instruction and offset were verified independently in all three images.
+
+Arm specifies that [`MSR` immediate writes to PSTATE.TCO](https://support.arm.com/documentation/ddi0602/2025-09/Base-Instructions/MSR--immediate---Move-immediate-value-to-special-register-) require FEAT_MTE. This M2 Max reported `hw.optional.arm.FEAT_MTE = 0` and `hw.optional.arm.FEAT_MTE2 = 0`. The CSSC prototype leaves memory tagging untouched. Handling a TCO write alone would provide no evidence of tag storage, checking or fault delivery.
 
 ### Platform questions beyond the first failures
 
@@ -500,9 +539,22 @@ print -r -- "$run"
 
 Check the monitor messages, `CPU0 EXIT` and `STATS` in `boot.log` alongside `timings_ms` in `bench.json`. Zero times for first UART output, root mount and launchd mean the milestones were never observed. The normal build prints the final PC, ELR and syndrome. The extra physical-address and instruction observations above came from the diagnostic build only.
 
+### Reproduce the CSSC retry
+
+Run the [direct boot comparison](#reproduce-the-direct-boot-comparison) in fresh directories with `monitor=vresearch1` and `board=vphone600ap`. First leave `VPHONE_HV_EXPERIMENTAL_CSSC` unset. For the second run, use the same kernelcache and set the variable before launching the VMM. These commands also run the CPU tests from the repository root.
+
+```zsh
+set -euo pipefail
+export DEVELOPER_DIR="$(xcode-select -p)"
+make -C VPhoneHypervisor OUT="$(mktemp -d)" test-cssc test-code-copies
+export VPHONE_HV_EXPERIMENTAL_CSSC=1
+```
+
+With `-v`, look for `[CPU0 CSSC] first` and `[CPU0 CSSC] emulated=45` in the mixed log. The stock virtual control should reach `launchd` without a CSSC line. Check `bench.json` and the UART output in both runs. The diagnostic vector-entry stop is separate from this build. Unset the variable after testing.
+
 ## Decision for the next phase
 
-**Keep the mixed IM4P experimental.** The next discriminating test for the virtual monitor is the same stock J226 and mixed pair on a host that exposes FEAT_CSSC to the guest. Check whether execution advances beyond the segment scan. Passing that point would still leave the GIC and device attachment questions open. For the T8142 monitor, establish the guest execution level and register behavior it expects before testing the payload. More kernelcache relinks cannot resolve an exception that precedes XNU.
+**Keep the mixed IM4P experimental.** For the virtual monitor, repeat the original J226 and mixed pair in a guest with verified CSSC and memory-tagging support. Check whether XNU passes the string comparison and produces UART output. Host feature flags alone cannot establish what the guest can execute. Interrupt setup and device attachment remain open. For the T8142 monitor, establish the guest execution level and register behavior it expects before testing the payload. More kernelcache relinks cannot resolve an exception that precedes XNU.
 
 The final mix meets the [production mixer's identifier check](../../VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KernelCacheMixer.swift#L366-L378). That check cannot detect the changed DriverKit identity fields. The earlier build-root issue remains. Before adopting a recipe, test the matching DriverKit 23.0 bundles against the archived dictionaries and check the short wrappers, getters and destructor against an exact T8142 symbol source if one becomes available.
 

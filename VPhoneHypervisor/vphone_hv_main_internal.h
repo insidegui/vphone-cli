@@ -60,6 +60,7 @@ typedef struct {
     bool hw_dbgwvr2_valid;
     uint64_t last_root_epoch, last_nested_full_seq, last_va_seq, last_root_va_seq, last_shared_va_seq, last_sprr0, last_sprr1, sprr_gen, tlbi_stub_tt1, hvc_cnt, mmio_cnt, genter_cnt, gexit_cnt, eret_cnt, vbar_cnt, ttbr0_wr_cnt, ttbr0_rd_cnt;
     uint64_t sctlr_wr_cnt, sctlr_rd_cnt, exc_reg_cnt, pan_cnt, txm_svc_cnt, uart_putc_cnt, tlbi_stub_cnt, el0_ec0_cnt, nopac_cnt, s3_hvc_cnt, el0_x1_cnt, el0_gfni_cnt;
+    uint64_t cssc_cnt;
     uint64_t s3_desc_hits[MAX_S3_DESCS];
     vphone_gdb_vcpu_regs_t gdb_regs;
     bool gdb_regs_dirty, stepping;
